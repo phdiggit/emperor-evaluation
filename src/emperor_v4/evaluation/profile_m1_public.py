@@ -155,6 +155,12 @@ def archive_projection(row: dict, root: Path, context: dict | None = None) -> di
             elif battle.get('settlement_scope') == 'PERSON_RESULT_ONLY' and battle.get('public_outcome_registered') is False:
                 # Personal action supplements are not new public battles.
                 refs = battle.get('source_refs', [])
+                if not refs and profile_ref:
+                    refs = list(dict.fromkeys(
+                        source for result in battle.get('person_command_results', [])
+                        if result.get('profile_ref') == profile_ref
+                        for source in result.get('source_refs', [])
+                    ))
                 if not refs:
                     raise ValueError('M1本人行动补充缺少原始依据')
                 valid = [source for source in refs if source.startswith(('https://', 'http://'))]

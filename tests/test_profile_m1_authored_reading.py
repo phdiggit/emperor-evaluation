@@ -165,6 +165,17 @@ def test_archive_resolution_preserves_person_only_sources_and_ignores_talent_gra
     commanders['profiles'][0]['military_grade'] = 'ANOTHER-UNRELATED-GRADE'
     assert archive_projection(row, tmp_path) == result
     assert not (tmp_path / 'reader').exists()
+    context = load_archive_context(tmp_path)
+    action = context['battles']['PERSON-ACTION-SYNTHETIC']
+    action.pop('source_refs')
+    action['person_command_results'] = [
+        dict(profile_ref='OTHER', source_refs=['https://example.org/other']),
+        dict(profile_ref='PROFILE-SYNTHETIC', source_refs=['https://example.org/source']),
+    ]
+    assert archive_projection(row, tmp_path, context) == result
+    action['person_command_results'].pop()
+    with pytest.raises(ValueError, match='缺少原始依据'):
+        archive_projection(row, tmp_path, context)
     row['public_reading']['career_review'][0]['battle_refs'] = ['UNKNOWN']
     with pytest.raises(ValueError, match='不存在'):
         archive_projection(row, tmp_path)
