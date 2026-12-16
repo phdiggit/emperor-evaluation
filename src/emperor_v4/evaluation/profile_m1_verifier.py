@@ -12,6 +12,8 @@ from emperor_v4.evaluation.profile_m1_public import archive_projection
 from emperor_v4.evaluation.profile_m1_public import load_archive_context
 from emperor_v4.evaluation.profile_m1_stability import verify_stability_review, verify_failure_aliases
 from emperor_v4.evaluation.talent_registry_store import load_talent_registry
+from emperor_v4.evaluation.military_talent_value import display_entries
+from emperor_v4.evaluation.profile_m1_projection import RESULTS, CAMPAIGNS, registry_projection
 from emperor_v4.evaluation.profile_registry import profile_axis_entry
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -32,6 +34,7 @@ def verify() -> dict[str, int]:
         "M1 display order differs from the declared policy"
     )
     talent = load_talent_registry(ROOT / "docs/公共成果/军事/02-武将人才等级.json")
+    profiles = {profile["profile_ref"]: profile for profile in talent["profiles"]}
     for profile in talent["profiles"]:
         if any(item.get("source_alias_refs") for item in profile.get("failure_accountability", [])):
             verify_failure_aliases(profile["failure_accountability"])
@@ -39,8 +42,16 @@ def verify() -> dict[str, int]:
     verify_profile_current(ROOT, "M1", payload=payload)
     archive_context = load_archive_context(ROOT)
     for row in rows:
-        from emperor_v4.evaluation.profile_m1_projection import registry_projection
-        registry_projection(row['military_talent_registry_projection'])
+        projection = registry_projection(row['military_talent_registry_projection'])
+        anchor = row["military_talent_anchor"]
+        assert not {"military_grade", "grade_status"} & anchor.keys(), "M1不得保留已取消的武将档位"
+        if ref := projection.get("profile_ref"):
+            profile = profiles[ref]
+            assert anchor["profile_ref"] == ref and anchor["person_ref"] == profile["person_ref"], "M1武将身份不一致"
+            entries = display_entries(profile)
+            for column, field in enumerate((RESULTS, CAMPAIGNS)):
+                expected = [f"{i}) {pair[column]}" for i, pair in enumerate(entries, 1)]
+                assert projection[field] == expected, f"{row['ruler_name']}的M1战绩摘录与武将登记不一致：{field}"
         assert row.get('public_reading'), 'M1正式对象缺少直接维护的公开正文'
         comparisons = row['public_reading'].get('comparisons', [])
         assert len(comparisons) == 2, 'M1须提供两个有具体依据的同轴参照'
