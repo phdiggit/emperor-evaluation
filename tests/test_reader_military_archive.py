@@ -93,6 +93,28 @@ def test_person_only_registration_does_not_duplicate_its_public_parent(tmp_path:
         module.build_indexes(tmp_path)
 
 
+def test_battle_evidence_keeps_a_personal_shortfall_separate_from_a_loss(tmp_path: Path):
+    battle_id = "WAR-SYNTHETIC"
+    source = {"title": "测试史料", "url": "https://example.test/record", "quote": "围城不克"}
+    write_json(tmp_path / module.BATTLE_MANIFEST, {"record_count": 1})
+    write_json(tmp_path / module.BATTLE_DIR / "demo-00.json", {"records": [{
+        "war_event_id": battle_id,
+        "canonical_label": "测试合围",
+        "public_source_reading": {"SOURCE-SYNTHETIC": source},
+    }]})
+    setup_commander_manifest(tmp_path, {
+        "profile_ref": "MIL-PROFILE-TEST",
+        "person": "测试将领",
+        "negative_or_mixed_command_records": [{"campaign_ref": battle_id, "result_direction": "negative"}],
+        "objective_shortfalls": [{"campaign_ref": battle_id, "result_direction": "objective_shortfall"}],
+    })
+
+    _, _, evidence = module._build_outputs(tmp_path)
+
+    rows = evidence["evidence/demo-00.json"][battle_id]["personal_results"]
+    assert [row["record"]["result_direction"] for row in rows] == ["negative", "objective_shortfall"]
+
+
 def test_first_item_c_anchor_binds_only_unique_matching_battle(tmp_path: Path):
     write_json(tmp_path / module.BATTLE_MANIFEST, {"record_count": 2})
     write_json(

@@ -4,7 +4,7 @@ import pytest
 from emperor_v4.evaluation.talent_registry_store import talent_profiles_by_ref
 
 from emperor_v4.evaluation.military_talent_value import (
-    display_entries, episode_anchors, net_value, refresh_values, result_value, stability_counts, validate_mixed_result, validate_operational_role, validate_adverse_result, validate_operational_grade, outcome_rows, positive_evidence_paths,
+    validate_career_coverage, display_entries, episode_anchors, net_value, refresh_values, result_value, stability_counts, validate_mixed_result, validate_operational_role, validate_adverse_result, outcome_rows, display_net,
 )
 
 
@@ -109,7 +109,7 @@ def test_mixed_result_direction_and_pending_boundary():
 def test_positive_diminishing_and_episode_deduplication():
     rows = [result(str(i)) for i in range(4)]
     p = {"consumed_achievements": rows, "negative_or_mixed_command_records": []}
-    assert net_value(p)["net"] == 3.5
+    assert net_value(p)["net"] == 3.86335875
     assert net_value({**p, "consumed_achievements": rows + [deepcopy(rows[0])]}) == net_value(p)
     assert net_value({**p, "consumed_achievements": list(reversed(rows))}) == net_value(p)
 
@@ -125,8 +125,10 @@ def test_splus_premium_and_shared_positive_queue():
     front = result("front", difficulty="D2")
     operational = result("org", consumption_mode="operational_result")
     value = net_value({"consumed_achievements": [operational, front]})
-    assert value == {"frontline_positive": 1.0, "operational_positive": 0.32,
-                     "command_adverse": 0, "net": 1.32}
+    assert value["frontline_positive"] == 1
+    assert value["operational_positive"] == .3735
+    assert value["command_adverse"] == 0
+    assert value["net"] == 1.3735
 
 
 def test_same_episode_uses_strongest_value_without_two_role_credits():
@@ -137,34 +139,63 @@ def test_same_episode_uses_strongest_value_without_two_role_credits():
     assert net_value({"consumed_achievements": [operational, front]}) == expected
 
 
-def test_positive_tail_cap_is_shared_across_roles():
+def test_positive_floor_is_value_dependent_in_shared_queue():
     head = [result(str(i), difficulty="D2") for i in range(4)]
     tail = [result(str(i), difficulty="D2") for i in range(4, 9)]
     tail += [result(str(i), consumption_mode="operational_result") for i in range(9, 14)]
     profile = {"consumed_achievements": head + tail}
     value = net_value(profile)
-    assert value["net"] == 3.8  # Head 2.8 plus one shared cap of 1.
-    assert value["frontline_positive"] == 3.51
-    assert value["operational_positive"] == 0.29
+    assert value["frontline_positive"] == round(sum(.83**i for i in range(8)) + .25, 9)
+    assert value["operational_positive"] == round(.45 * sum(.83**i for i in range(9, 14)), 9)
     assert net_value({"consumed_achievements": list(reversed(head + tail))}) == value
-    assert net_value({"consumed_achievements": head + tail + [result("extra", difficulty="D2")]})["net"] == value["net"]
+    extra = net_value({"consumed_achievements": head + tail + [result("extra", difficulty="D2")]})
+    assert extra["frontline_positive"] == round(value["frontline_positive"] + .25, 9)
+    assert extra["operational_positive"] < value["operational_positive"]
 
 
 def test_empty_positive_and_uncapped_tail():
-    assert net_value({}) == {"frontline_positive": 0, "operational_positive": 0,
-                             "command_adverse": 0, "net": 0}
+    assert not any(net_value({}).values())
     rows = [result(str(i), difficulty="D2") for i in range(5)]
-    assert net_value({"consumed_achievements": rows})["net"] == 3.0
+    assert net_value({"consumed_achievements": rows})["net"] == 3.56527021
 
 
-def test_decimal_midpoint_rounding_uses_unrounded_total():
-    rows = [result("a", difficulty="D4"), result("b"), result("c"),
-            result("d", decisive_relation="co_decisive")]
-    loss = result("loss", tier="S-", difficulty="D1", direction="negative")
-    value = net_value({"consumed_achievements": rows, "negative_or_mixed_command_records": [loss]})
-    assert value["frontline_positive"] == 3.72  # Exact 3.725, ties to even.
-    assert value["command_adverse"] == -1.76
-    assert value["net"] == 1.96  # Exact 1.965, without rounding components first.
+def test_major_credit_is_limited_and_cannot_cross_domains():
+    loss = result("loss", direction="negative")
+    rows = [result(str(i), difficulty="D2") for i in range(5)]
+    def account(wins):
+        return net_value({"consumed_achievements": wins, "negative_or_mixed_command_records": [loss]})
+    assert account(rows[:1])["frontline_credit"] == 0
+    assert account(rows[:2])["frontline_credit"] == .085
+    assert account(rows)["command_adverse"] == -.75
+    for change in (dict(consumption_mode="operational_result"), dict(campaign_tier="B"),
+                   dict(decisive_relation="stage_executor")):
+        assert account([{**row, **change} for row in rows])["command_adverse"] == -1
+
+
+def test_ordinary_queue_is_independent_of_major_and_advantage():
+    big = result("major", direction="negative")
+    big["adverse_result_review"]["advantage_review"] = {"basis": "有据的优势"}
+    losses = [big, result("a", tier="C", direction="negative"), result("b", tier="B", direction="negative")]
+    value = net_value({"negative_or_mixed_command_records": losses})
+    assert value["frontline_major"] == 1.25
+    assert value["ordinary_adverse"] == .523
+    assert value["net"] == -1.773
+
+
+def test_competition_rank_distinguishes_zero_from_no_evidence():
+    def profile(key, positive=True, negative=False, joint=False):
+        return dict(profile_ref=key, stability_status="not_reviewed",
+                    joint_profile=joint, consumed_achievements=[result(key, difficulty="D2")] if positive else [],
+                    negative_or_mixed_command_records=[result(key, direction="negative")] if negative else [])
+    people = [profile("a"), profile("b"), profile("zero", negative=True),
+              profile("none", False), profile("pair", joint=True)]
+    assert [p["military_rank"] for p in refresh_values({"profiles": people})["profiles"]] == [1, 1, 3, None, None]
+
+
+def test_independent_difficulty_and_loss_prices():
+    assert result_value(result("win", tier="S", difficulty="D4")) == 4.8
+    assert result_value(result("loss", tier="S", direction="negative")) == -3.6
+    assert result_value(result("op", direction="negative", consumption_mode="operational_result")) == -.45
 
 
 def test_source_conflict_is_neither_positive_nor_a_certain_debit():
@@ -189,12 +220,15 @@ def test_positive_and_adverse_phases_keep_both_without_extra_positive_thickness(
     p = {"consumed_achievements": [result("cycle")],
          "negative_or_mixed_command_records": [result("cycle", direction="negative")]}
     value = net_value(p)
-    assert value == {"frontline_positive": 1.25, "operational_positive": 0.0, "command_adverse": -0.8, "net": 0.45}
+    assert value["frontline_positive"] == 1.25
+    assert value["operational_positive"] == 0
+    assert value["command_adverse"] == -1
+    assert value["net"] == .25
 
 
 def test_refresh_preserves_source_and_stable_identity():
     original = {"profiles": [{"profile_ref": "PROFILE-SYNTHETIC", "person_ref": "PERSON-SYNTHETIC",
-        "military_grade": "capable", "grade_status": "evidence_lower_bound", "stability_status": "no_failure",
+        "stability_status": "no_failure",
         "name_aliases": ["example"], "actor_ref_aliases": ["ACTOR-ONE", "ACTOR-ALIAS"],
         "consumed_achievements": [result("e")], "negative_or_mixed_command_records": []}]}
     before = deepcopy(original)
@@ -202,7 +236,7 @@ def test_refresh_preserves_source_and_stable_identity():
     assert original == before
     assert refreshed["profiles"][0]["person_ref"] == "PERSON-SYNTHETIC"
     assert refreshed["profile_count"] == len(refreshed["profiles"])
-    assert refreshed["grade_counts"] == {"capable": len(refreshed["profiles"])}
+    assert "grade_counts" not in refreshed
     assert refreshed["identity_alias_group_count"] == len(refreshed["profiles"])
 
 
@@ -240,7 +274,7 @@ def test_mixed_and_split_representations_have_identical_values_and_stability():
 def test_negative_difficulty_does_not_change_loss_or_responsibility_count():
     rows = [result("loss", difficulty=d, direction="negative", role_code="commander_in_chief")
             for d in (None, "D0", "D1", "D2", "D3", "D4")]
-    assert {result_value(row) for row in rows} == {-0.8}
+    assert {result_value(row) for row in rows} == {-1}
     assert {stability_counts({"negative_or_mixed_command_records": [row]})[
         "commander_responsibility_major_failure_count"] for row in rows} == {1}
 
@@ -257,56 +291,39 @@ def test_worst_actual_loss_per_episode_is_kept_and_missing_consequence_fails():
         validate_adverse_result(unknown)
 
 
-def test_operational_elite_requires_independent_validation_and_actual_operation():
-    peak = result("design", tier="S", difficulty=None, consumption_mode="operational_result",
-                  capability_mode="operational_design", operational_role_review=operational_review())
-    repeat = result("repeat", difficulty="D2")
-    review = {"path": "elite_operational_peak_with_independent_validation", "published_grade": "elite",
-              "episode_refs": ["design", "repeat"], "constraint_resolution": "后勤与两路时机协调",
-              "implementation_result": "实际闭合终局", "independence_basis": "不同对象与任务",
-              "reliability_basis": "无已证重复失能", "source_refs": ["synthetic-source"],
-              "comparators": ["synthetic-one", "synthetic-two"]}
-    profile = {"military_grade": "elite", "consumed_achievements": [peak, repeat],
-               "operational_grade_review": review}
-    validate_operational_grade(profile)
-    with pytest.raises(ValueError):
-        validate_operational_grade({**profile, "consumed_achievements": [peak]})
-    with pytest.raises(ValueError):
-        validate_operational_grade({**profile, "operational_grade_review": {**review,
-            "episode_refs": ["design", "design"]}})
-    with pytest.raises(ValueError):
-        validate_operational_grade({**profile, "consumed_achievements": [
-            {**peak, "operational_role_review": operational_review(status="AUTHORIZATION_ONLY")}, repeat]})
+@pytest.mark.parametrize("value,expected", [(1.005, "1.00"), (1.015, "1.02"), (-1.015, "-1.02"),
+                                             (-.001, "0.00"), (0, "0.00"), (2, "2.00")])
+def test_display_net_rounds_decimal_only_for_reading(value, expected):
+    assert display_net(value) == expected
 
 
-def test_historic_positive_paths_require_independent_strategic_and_hard_rechecks():
-    peak = result("strategic", tier="S", difficulty="D3")
-    first = result("hard-one", difficulty="D3")
-    second = result("hard-two", difficulty="D4")
-    profile = {"consumed_achievements": [peak, first, second]}
-    assert positive_evidence_paths(profile)["historic"]
-    assert not positive_evidence_paths({"consumed_achievements": [peak, first, deepcopy(first)]})["historic"]
-    assert positive_evidence_paths(profile) == positive_evidence_paths(
-        {"consumed_achievements": list(reversed(profile["consumed_achievements"]))})
-
-
-def test_operational_top_candidate_has_three_independent_major_results():
-    def op(ref, tier):
-        return result(ref, tier=tier, difficulty=None, consumption_mode="operational_result",
-                      capability_mode="operational_design", operational_role_review=operational_review())
-    first, second, repeat = op("one", "S"), op("two", "S"), op("three", "A")
-    paths = positive_evidence_paths({"consumed_achievements": [first, second, repeat]})
-    assert "operational_system_with_independent_validation" in paths["top"]
-    assert not paths["historic"]
-    assert not positive_evidence_paths({"consumed_achievements": [first, second, deepcopy(second)]})["top"]
+def test_display_ties_do_not_replace_exact_ranks():
+    from emperor_v4.evaluation.military_talent_value import _assign_ranks
+    people = [dict(net_strategic_value=x, consumed_achievements=[result("a")])
+              for x in (1.121, 1.124, 1.124)]
+    _assign_ranks(people)
+    assert {display_net(p["net_strategic_value"]) for p in people} == {"1.12"}
+    assert [p["military_rank"] for p in people] == [3, 1, 1]
 
 
 def test_refresh_updates_major_adverse_presence_without_regrading():
     profile = {"profile_ref": "SYNTHETIC", "person_ref": "PERSON-SYNTHETIC", "person": "合成人物",
-               "military_grade": "elite", "grade_status": "evidence_lower_bound",
                "stability_status": "no_comparable_major_failure_established",
                "negative_or_mixed_command_records": [result("loss", direction="negative", difficulty="D1",
                                                               role_code="commander_in_chief")]}
     current = refresh_values({"profiles": [profile]})["profiles"][0]
     assert current["stability_status"] == "major_adverse_established"
-    assert current["military_grade"] == profile["military_grade"]
+    assert "military_grade" not in current
+
+
+def test_career_review_requires_evidence_and_distinguishes_missing_review():
+    validate_career_coverage({})
+    review = {"basis": "已查守城记录", "source_refs": ["本传"]}
+    for status in ("SPECIFIC_GAP", "SOURCE_LIMITED"):
+        validate_career_coverage({"career_coverage_review": dict(review, status=status)})
+        with pytest.raises(ValueError):
+            validate_career_coverage({"career_coverage_review": dict(review, status=status, source_refs=[])})
+    complete = dict(review, status="COMPLETE")
+    with pytest.raises(ValueError):
+        validate_career_coverage({"career_coverage_review": complete})
+    validate_career_coverage({"career_coverage_review": dict(complete, reviewed_periods=["守城", "撤防"])})

@@ -291,7 +291,7 @@ def markdown(row,*,context):
     if p['commander_profiles']['entries']:
         lines+=['#### 将领与本任事实','',p['commander_profiles']['note'],'']
         for commander in p['commander_profiles']['entries']:
-            lines+=['- '+commander['name']+' · '+commander['grade_label']+'：'+commander['qualification_text']]
+            lines+=['- '+commander['name']+'：'+commander['qualification_text']]
             for result in commander['own_window_results']:lines+=['  - '+result['label']]
         lines+=['']
     lines += [markdown_review(p['contract_review']), '', p['calculation']['formula'], '',

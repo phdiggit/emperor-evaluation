@@ -589,8 +589,10 @@ def build_indexes(root: Path = ROOT) -> tuple[dict[str, Any], dict[str, Any]]:
                 "name": profile.get("person") or profile_ref,
                 "aliases": profile.get("name_aliases") or [],
                 "dynasty": profile.get("dynasty") or "",
-                "grade": profile.get("military_grade"),
-                "grade_status": profile.get("grade_status"),
+                "rank": profile.get("military_rank"),
+                "net": profile.get("net_strategic_value") if profile.get("military_rank") else None,
+                "joint": bool(profile.get("joint_profile")),
+                "career_coverage_status": profile.get("career_coverage_review", {}).get("status"),
                 "stability_status": profile.get("stability_status"),
                 "actor_refs": profile.get("actor_ref_aliases") or [],
                 "source": shard.relative_to(root).as_posix(),
@@ -647,7 +649,7 @@ def build_indexes(root: Path = ROOT) -> tuple[dict[str, Any], dict[str, Any]]:
     battle_index["first_item_c_anchor_lookup"] = anchor_lookup
     battle_index["first_item_c_anchor_lookup_count"] = len(anchor_lookup)
 
-    commander_rows.sort(key=lambda row: (str(row["dynasty"]), str(row["name"]), row["profile_ref"]))
+    commander_rows.sort(key=lambda row: (row["rank"] or expected_profiles + 1, str(row["dynasty"]), str(row["name"]), row["profile_ref"]))
     commander_index = {
         "schema_version": "reader-military-commander-index-v1",
         "source_manifest": COMMANDER_MANIFEST.as_posix(),

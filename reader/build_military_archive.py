@@ -551,7 +551,10 @@ def _reader_evidence(root: Path, battle_index: dict[str, Any], commander_index: 
     public_rows = _public_battle_rows(root) if lineage_anchors else []
     for shard in sorted((root / _CORE.COMMANDER_DIR).glob("*.json")):
         for profile in _CORE._load(shard).get("profiles", []):
-            for collection in ("consumed_achievements", "negative_or_mixed_command_records", "failure_accountability"):
+            for collection in (
+                "consumed_achievements", "negative_or_mixed_command_records",
+                "failure_accountability", "objective_shortfalls",
+            ):
                 for item in profile.get(collection) or []:
                     battle_id = _achievement_battle_id_from_routes(item, routes)
                     if not battle_id and lineage_anchors:

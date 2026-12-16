@@ -17,15 +17,17 @@ from emperor_v4.evaluation.military_public_text import registered_military_displ
 
 TIER_VALUE = {"C": 0.15, "B": 0.4, "A": 1.0, "S-": 2.2, "S": 3.6, "S+": 4.5}
 TIER_ORDER = {tier: i for i, tier in enumerate(TIER_VALUE)}
-DIFFICULTY = {"D0": 0.55, "D1": 0.75, "D2": 1.0, "D3": 1.25, "D4": 1.55}
+DIFFICULTY = {"D0": 0.55, "D1": 0.75, "D2": 1.0, "D3": 1.25, "D4": 1.5}
 CONTRIBUTION = {"decisive_creator": 1.0, "decisive_successor": 1.0, "co_decisive": 0.85,
                 "terminal_finisher": 0.5, "stage_executor": 0.35}
 CAPABILITY_MODES = {"integrated_command", "independent_direction", "operational_design",
                     "tactical_execution", "authorization_only", "nominal_only", "unresolved"}
 PENDING_STATUSES = {"person_result_required", "failure_review_required", "source_conflict_unresolved"}
-POSITIVE_WEIGHTS = (1.0, 0.8, 0.6, 0.4)
-POSITIVE_TAIL_WEIGHT = 0.2
-GRADE_ORDER = ("ordinary", "usable", "capable", "important", "elite", "top", "historic")
+POSITIVE_PRICE = {**TIER_VALUE, "S": 3.2}
+VALUE_VERSION = "MILITARY-VALUE-V3"
+VALUE_POLICY = {"positive": "shared_0.83_with_value_floor", "negative": "major_by_domain_minor_0.82",
+                "mixed": "separate_adjudicated_sides_one_episode", "comparison": "competition_rank_8_decimals",
+                "reliability": "independent_adjudication_not_net_value"}
 ROLE_LABELS = {"commander_in_chief": "主帅", "principal_commander": "主将",
                "supporting_commander": "从攻", "participant": "参与者",
                "not_in_command_chain": "非前线指挥链", "command_unresolved": "指挥未决"}
@@ -104,7 +106,7 @@ def adverse_results(profile: Mapping[str, Any]) -> list[dict[str, Any]]:
 def result_value(row: Mapping[str, Any]) -> float:
     if is_pending(row):
         return 0.0
-    tier = TIER_VALUE.get(str(row.get("campaign_tier")), 0.0)
+    tier = POSITIVE_PRICE.get(str(row.get("campaign_tier")), 0.0)
     direction = row.get("result_direction")
     if direction == "mixed_review":
         return float(sum(Decimal(str(result_value(item))) for item in outcome_rows(row)))
@@ -116,10 +118,10 @@ def result_value(row: Mapping[str, Any]) -> float:
         responsibility = review.get("responsibility_coefficient")
         if responsibility not in CONTRIBUTION.values():
             raise ValueError("已闭败果缺少已裁结果责任系数")
-        return _product(tier, 0.4 if row.get("consumption_mode") == "operational_result" else 1,
-                        responsibility, -0.8)
+        return _product(tier, 0.45 if row.get("consumption_mode") == "operational_result" else 1,
+                        responsibility, -1.25 if review.get("advantage_review") else -1)
     if row.get("consumption_mode") == "operational_result":
-        return _product(tier, 0.4, 1.0 if direction == "positive" else 0.0)
+        return _product(tier, 0.45, 1.0 if direction == "positive" else 0.0)
     # An ungraded difficulty is not a D2 capability gate; the existing net-value
     # convention only applies the unmodified result base, without a difficulty premium.
     multiplier = DIFFICULTY.get(str(row.get("combat_difficulty")), 1.0)
@@ -155,8 +157,8 @@ def episode_anchors(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return sorted(anchors, key=episode_ref)
 
 
-def positive_breakdown(rows: Sequence[Mapping[str, Any]]) -> tuple[Decimal, Decimal]:
-    """One strongest result per episode, one queue and one shared tail cap."""
+def _positive_queue(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """One strongest result per episode, one queue and one shared ranking."""
     groups: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for row in rows:
         if not is_pending(row) and row.get("result_direction") == "positive":
@@ -165,35 +167,71 @@ def positive_breakdown(rows: Sequence[Mapping[str, Any]]) -> tuple[Decimal, Deci
         return (result_value(row), str(row.get("campaign_ref")), str(row.get("consumption_mode")))
     representatives = [max(group, key=representative_key) for group in groups.values()]
     representatives.sort(key=lambda row: (-result_value(row), episode_ref(row), str(row.get("campaign_ref"))))
-    if not representatives:
-        return Decimal(0), Decimal(0)
-    frontline = operational = Decimal(0)
-    for i, row in enumerate(representatives[:len(POSITIVE_WEIGHTS)]):
-        credit = Decimal(str(result_value(row))) * Decimal(str(POSITIVE_WEIGHTS[i]))
-        if row.get("consumption_mode") == "operational_result":
-            operational += credit
-        else:
-            frontline += credit
-    tail = representatives[len(POSITIVE_WEIGHTS):]
-    tail_front = sum((Decimal(str(result_value(row))) for row in tail
-                      if row.get("consumption_mode") != "operational_result"), Decimal(0))
-    tail_org = sum((Decimal(str(result_value(row))) for row in tail
-                    if row.get("consumption_mode") == "operational_result"), Decimal(0))
-    tail_raw = tail_front + tail_org
-    if tail_raw:
-        budget = min(Decimal(str(POSITIVE_TAIL_WEIGHT)) * tail_raw, Decimal(str(result_value(representatives[0]))))
-        front_credit = budget * tail_front / tail_raw
-        frontline += front_credit
-        operational += budget - front_credit
-    return frontline, operational
+    return representatives
+
+
+def _operational(row: Mapping[str, Any]) -> bool:
+    return row.get("consumption_mode") == "operational_result"
+
+
+def _credit(values: list[float], loss: float) -> float:
+    """Share the debit across qualifying wins, filling small wins first."""
+    amounts = []
+    for i, value in enumerate(sorted(values)):
+        amount = min(value, loss / (len(values) - i))
+        amounts.append(amount)
+        loss -= amount
+    allocated = sum(amounts)
+    weighted = sum(x * .83**i for i, x in enumerate(reversed(amounts)))
+    return min(.25 * allocated, allocated - weighted)
+
+
+def _weighted(queue: Sequence[Mapping[str, Any]]) -> list[float]:
+    return [x * max(.83**i, min(.25, .625 * (x - .60)))
+            for i, x in enumerate(map(result_value, queue))]
 
 
 def net_value(profile: Mapping[str, Any]) -> dict[str, float]:
-    adverse = episode_anchors(adverse_results(profile))
-    frontline, operational = positive_breakdown(positive_results(profile))
-    debit = sum((Decimal(str(result_value(r))) for r in adverse), Decimal(0))
-    return {"frontline_positive": float(round(frontline, 2)), "operational_positive": float(round(operational, 2)),
-            "command_adverse": float(round(debit, 2)), "net": float(round(frontline + operational + debit, 2))}
+    queue = _positive_queue(positive_results(profile))
+    amounts = _weighted(queue)
+    positive = round(sum(amounts), 9)
+    frontline = sum(x for r, x in zip(queue, amounts) if not _operational(r))
+    major = [0., 0.]
+    minor = []
+    for row in episode_anchors(adverse_results(profile)):
+        cost = -result_value(row)
+        if row["adverse_result_review"]["effect_tier"] in ("B", "C"):
+            minor.append(cost)
+        else:
+            major[_operational(row)] += cost
+    ordinary = sum(x * .82**i for i, x in enumerate(sorted(minor, reverse=True)))
+    gross = round(sum(major) + ordinary, 8)
+    credits = []
+    for op in (False, True):
+        wins = [result_value(r) for r in queue if _operational(r) == op
+                and r["campaign_tier"] not in ("B", "C")
+                and (op or r.get("decisive_relation") in {"decisive_creator", "decisive_successor", "co_decisive"})]
+        credits.append(_credit(wins, round(major[op], 8)))
+    return {"frontline_positive": round(frontline, 9),
+            "operational_positive": round(sum(amounts) - frontline, 9),
+            "command_adverse": round(sum(credits) - gross, 8),
+            "frontline_major": round(major[0], 8), "operational_major": round(major[1], 8),
+            "ordinary_adverse": round(ordinary, 8), "frontline_credit": round(credits[0], 9),
+            "operational_credit": round(credits[1], 9),
+            "net": round(positive - gross + credits[0] + credits[1], 8)}
+
+
+def _assign_ranks(profiles: Sequence[dict[str, Any]]) -> None:
+    eligible = []
+    for p in profiles:
+        p["military_rank"] = None
+        if not p.get("joint_profile") and any(not is_pending(r) for r in positive_results(p) + adverse_results(p)):
+            eligible.append(p)
+    last = None
+    for index, p in enumerate(sorted(eligible, key=lambda p: -p["net_strategic_value"]), 1):
+        if p["net_strategic_value"] != last:
+            rank, last = index, p["net_strategic_value"]
+        p["military_rank"] = rank
 
 
 def stability_counts(profile: Mapping[str, Any]) -> dict[str, Any]:
@@ -229,8 +267,7 @@ def stability_counts(profile: Mapping[str, Any]) -> dict[str, Any]:
     hard = sum(r.get("result_direction") == "negative" for r in adverse)
     peaks = sum(TIER_ORDER.get(str(r.get("campaign_tier")), -1) >= TIER_ORDER["S"] and r.get("combat_difficulty") in {"D3", "D4"} for r in front_positive)
     counts = {"major_positive_context_count": len(positive), "major_adverse_context_count": len(adverse),
-            "commander_responsibility_major_failure_count": hard, "high_peak_count": peaks,
-            "abundant_peak_exception": len(front_positive) >= 5 and peaks >= 2 and hard <= 1}
+            "commander_responsibility_major_failure_count": hard, "high_peak_count": peaks}
     if any(row.get("operational_role_review") for field in ("consumed_achievements", "negative_or_mixed_command_records", "pending_person_command_results", "objective_shortfalls", "excluded_command_records") for row in profile.get(field, [])):
         counts.update({"frontline_major_positive_context_count": len(front_positive),
             "frontline_major_adverse_context_count": len(front_adverse),
@@ -242,44 +279,10 @@ def stability_counts(profile: Mapping[str, Any]) -> dict[str, Any]:
     return counts
 
 
-def positive_evidence_paths(profile: Mapping[str, Any]) -> dict[str, list[str]]:
-    """Deterministic positive eligibility; reliability and final grade stay adjudicated."""
-    anchors = episode_anchors(positive_results(profile))
-    front = [r for r in anchors if r.get("capability_mode") not in
-             {"operational_design", "authorization_only", "nominal_only", "unresolved"}
-             and r.get("decisive_relation") in {"decisive_creator", "decisive_successor", "co_decisive"}]
-    op = [r for r in anchors if r.get("consumption_mode") == "operational_result"
-          and r.get("operational_role_review", {}).get("status") == "QUALIFIED"
-          and r.get("operational_role_review", {}).get("major_result") is True]
-    def count(tier: str, difficulty: str) -> int:
-        return sum(TIER_ORDER[r["campaign_tier"]] >= TIER_ORDER[tier]
-                   and r.get("combat_difficulty") in set(list(DIFFICULTY)[list(DIFFICULTY).index(difficulty):]) for r in front)
-    a2, a3, sm2, sm3, s2, s3, s4, sp3 = (count(t,d) for t,d in
-        [("A","D2"),("A","D3"),("S-","D2"),("S-","D3"),("S","D2"),("S","D3"),("S","D4"),("S+","D3")])
-    op_a = sum(TIER_ORDER[r["campaign_tier"]] >= TIER_ORDER["A"] for r in op)
-    op_s = sum(TIER_ORDER[r["campaign_tier"]] >= TIER_ORDER["S"] for r in op)
-    paths = {"elite": [], "top": [], "historic": []}
-    if sm2: paths["elite"].append("frontline_strategic_peak")
-    if a3 >= 2: paths["elite"].append("frontline_independent_hard_solutions")
-    if a2 >= 3: paths["elite"].append("frontline_reliable_major_command")
-    if op_s >= 1 and op_a + a2 >= 2: paths["elite"].append("operational_peak_with_independent_validation")
-    if sp3: paths["top"].append("frontline_era_scale_peak")
-    if s3 and a2 >= 2: paths["top"].append("frontline_s_peak_with_validation")
-    if sm3 and (sm2 >= 2 or a2 >= 3): paths["top"].append("frontline_s_minus_peak_with_validation")
-    if s2 and op_s and a2 >= 2: paths["top"].append("frontline_peak_with_independent_design")
-    if a2 >= 4 and (a3 or sm2): paths["top"].append("frontline_sustained_major_command")
-    if op_s >= 2 and op_a + a2 >= 3: paths["top"].append("operational_system_with_independent_validation")
-    if paths["top"]:
-        if sp3 and sm3 >= 2 and a2 >= 3: paths["historic"].append("era_terminal_peak_with_hard_validation")
-        if (s3 >= 2 or (s4 and sm3 >= 2)) and a2 >= 3: paths["historic"].append("independent_extreme_strategic_peaks")
-        independent_hard_rechecks = any(
-            sum(TIER_ORDER[r["campaign_tier"]] >= TIER_ORDER["A"] and r.get("combat_difficulty") in {"D3", "D4"}
-                for r in front if episode_ref(r) != episode_ref(peak)) >= 2
-            for peak in front if TIER_ORDER[peak["campaign_tier"]] >= TIER_ORDER["S"]
-            and peak.get("combat_difficulty") in {"D2", "D3", "D4"})
-        if s2 and ((a2 >= 4 and a3 >= 2) or independent_hard_rechecks):
-            paths["historic"].append("sustained_grand_command_with_strategic_peak")
-    return paths
+def display_net(value: float) -> str:
+    """Format only after competition ranking, including values close to zero."""
+    rounded = round(Decimal(str(value)), 2)
+    return format(rounded or Decimal(0), ".2f")
 
 
 def refresh_values(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -291,7 +294,6 @@ def refresh_values(payload: Mapping[str, Any]) -> dict[str, Any]:
         p["net_strategic_value"] = p["net_strategic_value_breakdown"]["net"]
         p["capability_episode_anchors"] = episode_anchors(positive_results(p))
         p["capability_episode_count"] = len(p["capability_episode_anchors"])
-        p["positive_evidence_paths"] = positive_evidence_paths(p)
         counts = stability_counts(p)
         p["stability_gate"] = {**p.get("stability_gate", {}), **counts}
         if p.get("stability_status") in {"no_comparable_major_failure_established", "major_adverse_established"}:
@@ -299,10 +301,10 @@ def refresh_values(payload: Mapping[str, Any]) -> dict[str, Any]:
                                      else "no_comparable_major_failure_established")
         if "combined_major_adverse_episode_refs" in counts:
             p["major_adverse_episode_refs"] = counts["combined_major_adverse_episode_refs"]
+    _assign_ranks(profiles)
+    result.update(value_contract_version=VALUE_VERSION, net_value_policy=deepcopy(VALUE_POLICY))
     result["profile_count"] = len(profiles)
-    for output, field in [("grade_counts", "military_grade"), ("grade_status_counts", "grade_status"), ("stability_status_counts", "stability_status")]:
-        result[output] = dict(Counter(p[field] for p in profiles))
-    result["evidence_lower_bound_profile_count"] = sum(p["grade_status"] == "evidence_lower_bound" for p in profiles)
+    result["stability_status_counts"] = dict(Counter(p["stability_status"] for p in profiles))
     result["identity_alias_group_count"] = sum(len(p.get("actor_ref_aliases") or []) > 1 for p in profiles)
     return result
 
@@ -313,7 +315,8 @@ def _cell(value: Any) -> str:
 
 def display_entries(profile: Mapping[str, Any]) -> list[tuple[str, str]]:
     entries = []
-    rows = [*profile.get("consumed_achievements", []), *profile.get("failure_accountability", profile.get("negative_or_mixed_command_records", []))]
+    rows = [*profile.get("consumed_achievements", []), *profile.get("negative_or_mixed_command_records", []),
+            *profile.get("failure_accountability", [])]
     rows.extend(profile.get("pending_person_command_results") or [])
     rows.extend(profile.get("objective_shortfalls") or [])
     rows.extend(profile.get("excluded_command_records") or [])
@@ -341,6 +344,8 @@ def display_entries(profile: Mapping[str, Any]) -> list[tuple[str, str]]:
             text += f"／结果责任={_cell(row.get('outcome_responsibility'))}／致败责任={_cell(row.get('causal_fault'))}"
         if direction == "negative" and row.get("adverse_result_review"):
             text += f"／本人败果={row['adverse_result_review']['effect_tier']}（难度不作扣减乘数）"
+            if row["adverse_result_review"].get("advantage_review"):
+                text += "／优势败绩加重25%"
         if is_pending(row):
             text += "／史源或本人结果未决，不计净值"
         if direction == "objective_shortfall":
@@ -351,30 +356,38 @@ def display_entries(profile: Mapping[str, Any]) -> list[tuple[str, str]]:
     return entries
 
 
+CAREER_LABELS = {"COMPLETE": "已充分复核", "SPECIFIC_GAP": "存在明确缺漏", "SOURCE_LIMITED": "史料有限"}
+
+
+def validate_career_coverage(profile: Mapping[str, Any]) -> None:
+    review = profile.get("career_coverage_review")
+    if review is None:
+        return
+    if not isinstance(review, dict) or review.get("status") not in CAREER_LABELS:
+        raise ValueError("履历复核状态无效")
+    if not review.get("basis") or not review.get("source_refs"):
+        raise ValueError("履历复核须说明依据并列出史源")
+    if review["status"] == "COMPLETE" and not review.get("reviewed_periods"):
+        raise ValueError("充分复核须列出已核生涯阶段")
+
+
 def render_markdown(payload: Mapping[str, Any]) -> str:
-    lines = ["# 秦至清武将人才等级", "",
-             "本表消费当前已闭人物结果及其有效父战役、史源连接；旧引用只作保留别名，不重复计入。",
-             "按等级从高到低、同级净值从高到低展示；等级与净值均相同时按朝代、姓名及稳定ID排序。净值是成果与实际损害余额，不是军事能力分；解释人物差异时仍须核对角色、履历机会和史料覆盖。S+基础值为 `4.5`；正向每个能力情境取最高代表，前线与统筹共用 `1、0.8、0.6、0.4` 递减队列，第五项起按 `0.2` 计，尾部合计不超过首项单项值。统筹仍乘 `0.4`，不继承前线难度。混合结果分别消费已裁正果和败果，取消半额扣减；败果按本人后果档、结果责任与 `-0.8` 计算，不乘难度、不递减。正负分别去重，同周期只形成一次独立复验；可靠性另裁，明确史源冲突不计确定净值。", "",
-             "有界档位按当前下限统计，同时展示待证上界；下端不代表已经完成全生涯无能力判定。", "",
-             f"- 人物档案：{payload['profile_count']}", f"- 身份别名归并组：{payload['identity_alias_group_count']}", "", "## 档位统计", "",
-             "| 档位 | 数量 |", "| --- | ---: |"]
-    for grade in GRADE_ORDER:
-        lines.append(f"| `{grade}` | {payload['grade_counts'].get(grade, 0)} |")
-    lines += ["", "## 人物总表", "", "| 朝代 | 人物 | 档位 | 履历结构 | 净值 | 战役成果等级/难度组合 | 战役群名称/武将角色 |", "| --- | --- | --- | --- | ---: | --- | --- |"]
-    profiles = sorted(payload["profiles"], key=lambda p: (-GRADE_ORDER.index(p["military_grade"]), -p["net_strategic_value"], p["dynasty"], p["person"], p["profile_ref"]))
+    lines = ["# 武将战绩净值", "",
+             "按战绩净值降序，同分并列，下一名跳号。合名和没有已计胜败的档案列在末尾。净值显示两位小数，名次按完整精度计算。“未系统复核”表示尚无完整履历复核记录，不能据此断定全胜。",
+             "同一情境的胜败分别去重。正绩按原值排序递减，重大败绩按前线和统筹分别有限减扣，普通损失另计。详见[成果净值](../../证据规则/公共成果登记与人物画像规则.md#成果净值)。", "",
+             f"共 {payload['profile_count']} 份档案，{sum(p['military_rank'] is not None for p in payload['profiles'])} 人入榜。", "",
+             "| 名次 | 朝代 | 人物 | 履历覆盖 | 履历结构 | 净值 | 战役成果等级/难度组合 | 战役群名称/武将角色 |",
+             "| ---: | --- | --- | --- | --- | ---: | --- | --- |"]
+    profiles = sorted(payload["profiles"], key=lambda p: (p["military_rank"] or len(payload["profiles"]) + 1, p["dynasty"], p["person"], p["profile_ref"]))
     for p in profiles:
         entries = display_entries(p)
         combinations = "<br>".join(f"<nobr>{i}) {a}</nobr>" for i, (a, _) in enumerate(entries, 1)) or "—"
         campaigns = "<br>".join(f"{i}) {b}" for i, (_, b) in enumerate(entries, 1)) or "—"
         ability = ABILITY_LABELS.get(p["ability_profile"], p["ability_profile"])
-        interval = p.get("military_grade_interval")
-        grade_display = (f"{interval['lower']}—{interval['upper']}（{interval.get('pending_label', '统筹支撑待证')}）" if interval else p['military_grade'])
-        if p.get("military_grade_boundary") and not interval:
-            grade_display = ("未定档（当前材料下限ordinary）" if p["military_grade"] == "ordinary"
-                             else f"{p['military_grade']}（现有史料下限；更高档待证）")
-        elif p.get("grade_status") == "evidence_lower_bound" and not interval:
-            grade_display = f"{p['military_grade']}（现有史料下限）"
-        lines.append(f"| {_cell(p['dynasty'])} | {_cell(p['person'])} | `{grade_display}` | {ability} | {p['net_strategic_value']:.2f} | {combinations} | {campaigns} |")
+        coverage = CAREER_LABELS.get(p.get("career_coverage_review", {}).get("status"), "未系统复核")
+        rank = p["military_rank"] or ("合名" if p.get("joint_profile") else "未计")
+        score = display_net(p["net_strategic_value"]) if p["military_rank"] else "—"
+        lines.append(f"| {rank} | {_cell(p['dynasty'])} | {_cell(p['person'])} | {coverage} | {ability} | {score} | {combinations} | {campaigns} |")
     return "\n".join(lines) + "\n"
 
 
@@ -415,37 +428,6 @@ def validate_adverse_result(row: Mapping[str, Any]) -> None:
         raise ValueError("已闭败果缺少本人后果、控制范围、结果责任或史源")
 
 
-def validate_operational_grade(profile: Mapping[str, Any]) -> None:
-    """Check declared design-path gates, without assigning a person's grade."""
-    review = profile.get("operational_grade_review")
-    if not review:
-        return
-    anchors = {episode_ref(r): r for r in episode_anchors(positive_results(profile))}
-    refs = review.get("episode_refs", [])
-    if len(refs) != len(set(refs)) or any(ref not in anchors for ref in refs):
-        raise ValueError("统筹定档引用重复或未闭正向情境")
-    rows = [anchors[ref] for ref in refs]
-    operational = [r for r in rows if r.get("consumption_mode") == "operational_result"
-                   and r.get("operational_role_review", {}).get("status") == "QUALIFIED"
-                   and r.get("operational_role_review", {}).get("major_result") is True]
-    frontier = [r for r in rows if r.get("consumption_mode") != "operational_result"
-                and r.get("combat_difficulty") in {"D2", "D3", "D4"}
-                and r.get("decisive_relation") in {"decisive_creator", "decisive_successor", "co_decisive"}]
-    major = [r for r in [*operational, *frontier] if TIER_ORDER[r["campaign_tier"]] >= TIER_ORDER["A"]]
-    peaks = [r for r in operational if TIER_ORDER[r["campaign_tier"]] >= TIER_ORDER["S"]]
-    path = review.get("path")
-    valid = ((path == "elite_operational_peak_with_independent_validation" and len(peaks) >= 1 and len(major) >= 2)
-             or (path == "top_operational_system_with_independent_validation" and len(peaks) >= 2 and len(major) >= 3))
-    expected = "elite" if path == "elite_operational_peak_with_independent_validation" else "top"
-    if not valid or review.get("published_grade") != profile["military_grade"] or profile["military_grade"] != expected:
-        raise ValueError("统筹定档路径与已闭情境或发布档位不符")
-    for field in ("constraint_resolution", "implementation_result", "independence_basis", "reliability_basis", "source_refs"):
-        if not review.get(field):
-            raise ValueError(f"统筹高档缺少 {field}")
-    if len(review.get("comparators", [])) < 2:
-        raise ValueError("统筹高档缺少相邻档横向比较")
-
-
 def validate_operational_role(row: Mapping[str, Any]) -> None:
     if row.get("consumption_mode") != "operational_result" and row.get("capability_mode") != "operational_design":
         return
@@ -472,31 +454,28 @@ def validate_operational_role(row: Mapping[str, Any]) -> None:
 
 def _validate_records(payload: Mapping[str, Any]) -> None:
     talent_profiles_by_ref(payload)
+    if {"grade_counts", "grade_status_counts", "evidence_lower_bound_profile_count"} & payload.keys():
+        raise ValueError("武将战绩不再统计人物档位")
     ids = [p["person_ref"] for p in payload["profiles"]]
     if len(ids) != len(set(ids)):
         raise ValueError("军事人才存在重复稳定person_ref")
     for p in payload["profiles"]:
-        validate_operational_grade(p)
-        if p.get("operational_grade_review"):
-            comparators = [c.get("person") for c in p["operational_grade_review"]["comparators"]]
-            names = {r["person"] for r in payload["profiles"]}
-            if len(comparators) != len(set(comparators)) or not set(comparators) <= names or p["person"] in comparators:
-                raise ValueError("统筹定档比较对象重复、缺失或指向本人")
-        if (p["military_grade"] == "ordinary" and p.get("grade_status") != "evidence_lower_bound"
-                and (p.get("career_coverage_review", {}).get("status") != "COMPLETE"
-                     or not all(p.get("career_coverage_review", {}).get(key) for key in ("basis", "source_refs", "reviewed_periods")))):
-            raise ValueError("确定ordinary必须闭合全生涯覆盖、时段及史源；缺证只能发布材料下限")
-        interval = p.get("military_grade_interval")
-        if interval:
-            lower, upper = interval.get("lower"), interval.get("upper")
-            if lower not in GRADE_ORDER or upper not in GRADE_ORDER or GRADE_ORDER.index(lower) > GRADE_ORDER.index(upper):
-                raise ValueError("统筹待证档位区间无效")
-            if p["military_grade"] != lower or p.get("grade_status") != "evidence_lower_bound" or not interval.get("basis") or not interval.get("source_refs"):
-                raise ValueError("统筹待证区间与证据下限不同值或缺少依据")
+        if {"military_grade", "grade_status", "military_grade_interval", "military_grade_boundary",
+                "rule_path", "positive_evidence_paths", "grade_basis", "operational_grade_review",
+                "blocked_historic_path", "domain_grades"} & p.keys():
+            raise ValueError("武将档案不再接受人物分档字段")
+        validate_career_coverage(p)
         for rows in (p.get("consumed_achievements") or [], p.get("negative_or_mixed_command_records") or []):
             for row in rows:
                 validate_mixed_result(row)
                 validate_adverse_result(row)
+                for side in outcome_rows(row):
+                    adj = (side.get("adverse_result_review") or {}).get("advantage_review")
+                    if adj is not None and (side.get("result_direction") != "negative"
+                            or adj.get("profile_ref") != p["profile_ref"]
+                            or adj.get("campaign_ref") != side["campaign_ref"]
+                            or not adj.get("basis") or not adj.get("source_refs")):
+                        raise ValueError("优势败绩加重缺少对应本人、败果或证据")
                 validate_operational_role(row)
                 if row.get("capability_mode") not in CAPABILITY_MODES:
                     raise ValueError(f"{p['person']}: 未定义能力模式 {row.get('capability_mode')}")
@@ -520,10 +499,11 @@ def verify(root: Path) -> dict[str, int]:
             raise ValueError(f"{p['person']}: 当前记录与净值分解不同值")
         if any(p.get("stability_gate", {}).get(k) != value for k, value in stability_counts(p).items()):
             raise ValueError(f"{p['person']}: 稳定性独立情境计数不同值")
-        if p.get("positive_evidence_paths") != positive_evidence_paths(p):
-            raise ValueError(f"{p['person']}: 正向事实准入路径不同值")
     refreshed = refresh_values(payload)
-    for field in ["profile_count", "grade_counts", "grade_status_counts", "stability_status_counts", "identity_alias_group_count", "evidence_lower_bound_profile_count"]:
+    for old, new in zip(payload["profiles"], refreshed["profiles"]):
+        if old["military_rank"] != new["military_rank"]:
+            raise ValueError(f"{old['person']}: 战绩名次不同值")
+    for field in ["value_contract_version", "net_value_policy", "profile_count", "stability_status_counts", "identity_alias_group_count"]:
         if payload[field] != refreshed[field]:
             raise ValueError(f"军事人才统计不同值: {field}")
     if path.with_suffix(".md").read_text(encoding="utf-8") != render_markdown(payload):
@@ -540,14 +520,14 @@ def write_views(root: Path) -> dict[str, Any]:
     episode_path = root / str(payload.get("capability_episode_registry_ref") or "config/military/military-capability-episodes.json")
     if episode_path.is_file():
         payload["capability_episode_count"] = len(json.loads(episode_path.read_text(encoding="utf-8")).get("episodes") or [])
-    identities_before = [(p["profile_ref"], p["person_ref"], p["military_grade"]) for p in before["profiles"]]
-    identities_after = [(p["profile_ref"], p["person_ref"], p["military_grade"]) for p in payload["profiles"]]
+    identities_before = [(p["profile_ref"], p["person_ref"]) for p in before["profiles"]]
+    identities_after = [(p["profile_ref"], p["person_ref"]) for p in payload["profiles"]]
     if identities_before != identities_after:
-        raise ValueError("净值刷新不得改变稳定身份或人才档位")
+        raise ValueError("净值刷新不得改变稳定身份")
     markdown = render_markdown(payload)
     write_talent_registry(path, payload)
     reading_path = path.with_suffix(".md")
     temporary = reading_path.with_name(f".{reading_path.name}.write-tmp")
     temporary.write_bytes(markdown.encode("utf-8"))
     temporary.replace(reading_path)
-    return {**verify(root), "identity_and_grade_changes": 0}
+    return {**verify(root), "identity_changes": 0}

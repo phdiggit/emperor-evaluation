@@ -7,10 +7,8 @@ import json
 
 from .talent_registry_store import load_talent_registry, talent_profiles_by_ref
 
-NOTE = ('将领生涯档位与本任成果分别列示，只用于核对实际执行与协同，不按人数或人才档位决定军事体系档位。'
+NOTE = ('将领条目只列本任有据可查的执行与协同成果。'
         '对手、其他任期或统治者本人不转作本任部将成果。')
-LABELS = {'historic': '历史级', 'top': '顶级', 'elite': '精英级', 'important': '重要级',
-          'capable': '有力级', 'usable': '可用级', 'ordinary': '普通级'}
 SIGNIFICANT = {'A', 'S-', 'S', 'S+'}
 
 
@@ -41,10 +39,10 @@ def commander_projection(row, profiles=None):
         mention = binding['name_in_text']
         refs = binding.get('profile_refs', [])
         if not refs:
-            entries.append(dict(name=mention, profile_ref=None, grade=None, grade_label='档案待核',
+            entries.append(dict(name=mention, profile_ref=None,
                 archive_href='military.html#search=' + quote(mention, safe=''),
-                qualification_status='UNLINKED', qualification_text='尚未确认对应的人才档案，不据此认定其人才层级较低。',
-                own_window_results=[], grade_note=''))
+                qualification_status='UNLINKED', qualification_text='尚未确认对应的将领档案。',
+                own_window_results=[]))
             continue
         for ref in refs:
             if ref not in profiles:
@@ -57,9 +55,6 @@ def commander_projection(row, profiles=None):
             if canonical in seen:
                 raise ValueError('C3同一将领档案重复列入')
             seen.add(canonical)
-            grade = profile['military_grade']
-            if grade not in LABELS:
-                raise ValueError('C3将领档位缺少公开名称')
             adopted = deliveries.get(ref) or deliveries.get(canonical) or {}
             results_by_ref = {a['campaign_ref']: a for a in profile.get('consumed_achievements', [])}
             owned = (adopted.get('subject_ruler_id') == row.get('ruler_id')
@@ -76,20 +71,19 @@ def commander_projection(row, profiles=None):
             elif binding.get('opponent_or_context'):
                 status, text = 'OPPONENT_OR_CONTEXT', '本段作为对手或任务背景提及，不计作本任部将成果。'
             elif results:
-                status, text = 'OWN_WINDOW_SIGNIFICANT_RESULTS', '本任显著正向成果已有明确绑定；生涯档位不替代这一事实。'
+                status, text = 'OWN_WINDOW_SIGNIFICANT_RESULTS', '本任显著正向成果已有明确绑定。'
             else:
-                status, text = 'OWN_WINDOW_NOT_BOUND', '此处尚未列明可核对的本任显著成果，不由生涯档位推定。'
+                status, text = 'OWN_WINDOW_NOT_BOUND', '此处尚未列明可核对的本任显著成果。'
             if status in {'IDENTITY_PENDING','RULER_SELF','OPPONENT_OR_CONTEXT'}:results=[]
             entries.append(dict(name=profile['person'], name_in_text=mention, profile_ref=canonical,
-                dynasty=profile.get('dynasty', ''), grade=grade, grade_label=LABELS[grade],
+                dynasty=profile.get('dynasty', ''),
                 archive_href='military.html#commander=' + quote(canonical, safe=''),
-                qualification_status=status, qualification_text=text, own_window_results=results,
-                grade_note='现有证据下限' if profile.get('grade_status') == 'evidence_lower_bound' else ''))
+                qualification_status=status, qualification_text=text, own_window_results=results))
     return {'note': NOTE, 'entries': entries}
 
 
 def commander_html(data):
-    lines = ['<section class="third-c-commanders"><h5>将领档位与本任成果</h5>',
+    lines = ['<section class="third-c-commanders"><h5>将领与本任成果</h5>',
              '<p class="meta">' + escape(data['note']) + '</p>']
     if not data['entries']:
         lines.append('<p class="meta">本段未列具体将领；执行过程见下方战事材料。'
@@ -97,9 +91,7 @@ def commander_html(data):
     else:
         lines.append('<ul>')
         for entry in data['entries']:
-            title = entry['name'] + ' · ' + entry['grade_label']
-            if entry['grade_note']:
-                title += '（' + entry['grade_note'] + '）'
+            title = entry['name']
             if entry['qualification_status'] == 'IDENTITY_PENDING':
                 title += ' · ' + entry.get('dynasty', '')
             lines.append('<li><a href="' + escape(entry['archive_href'], quote=True)

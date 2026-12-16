@@ -23,7 +23,7 @@ const sandbox = {URL,document:{getElementById:()=>app,querySelector:()=>null},wi
 let source = fs.readFileSync(process.argv[2], 'utf8').replace(/\r\n/g, '\n');
 source = source.replace('\n  route();\n})();', `
   battleIndex = {result_ref_to_battle:{}};
-  this.api = {achievementBlock, resultLabel, directionName, militaryReadingParts, militaryProse, battleNarrative, battleMembers, battleAssessment, phaseSections, setInferencePolicy(policy) {
+  this.api = {displayNet, achievementBlock, resultLabel, directionName, militaryReadingParts, militaryProse, battleNarrative, battleMembers, battleAssessment, phaseSections, setInferencePolicy(policy) {
     battleIndex.personnel_inference_reading = policy;
   }, async render(profile) {
     battleIndex = {result_ref_to_battle:{}};
@@ -105,7 +105,7 @@ assert(!main.includes('D4'));
 assert(html.includes('整场难度 D4'));
 const failure = {campaign_ref:'personal-loss',capability_episode_ref:'episode-loss',canonical_label:'一次失败',campaign_tier:'A',combat_difficulty:'D3',result_direction:'mixed_review'};
 (async()=>{
-  const rendered = await sandbox.api.render({person:'测试',military_grade:'capable',consumed_achievements:[item],negative_or_mixed_command_records:[failure],failure_accountability:[{...failure}],major_adverse_episode_refs:['episode-loss']});
+  const rendered = await sandbox.api.render({person:'测试',consumed_achievements:[item],negative_or_mixed_command_records:[failure],failure_accountability:[{...failure}],major_adverse_episode_refs:['episode-loss']});
   assert(!rendered.includes('待补事件说明'));
   assert.equal((rendered.match(/class="achievement"/g)||[]).length,2);
   assert(!rendered.includes('最高关联整场'));
@@ -113,11 +113,13 @@ const failure = {campaign_ref:'personal-loss',capability_episode_ref:'episode-lo
   assert(!rendered.includes('synthetic.json'));
   assert(!rendered.includes('href=""'));
   assert(!rendered.includes('/blob/'));
-  const blocked = await sandbox.api.render({person:'测试',military_grade:'capable',
-    rule_path:'elite_blocked_by_failure_pressure',stability_gate:{stability_cap_applied:true,
-      major_positive_context_count:1,major_adverse_context_count:1}});
-  assert.equal(blocked.split('重大失败限制了精英级路径。').length,2);
-  assert.ok(!blocked.includes('重大失败已限制最终总档。')&&blocked.includes('1 项重大不利情境'));
+  const ungraded = await sandbox.api.render({person:'测试',stability_gate:{
+    major_positive_context_count:1,major_adverse_context_count:1}});
+  assert.ok(!/旧档|总档|精英级|待复评/.test(ungraded));
+  assert.ok(ungraded.includes('1 项重大不利情境'));
+  assert.equal(sandbox.api.displayNet(1.015), '1.02');
+  assert.equal(sandbox.api.displayNet(-0.001), '0.00');
+  assert.equal(sandbox.api.displayNet(2), '2.00');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''', encoding="utf-8")
     result = subprocess.run([node, str(script), str(ROOT / "reader/military-archive.js")], capture_output=True, text=True, encoding="utf-8")

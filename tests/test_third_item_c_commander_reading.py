@@ -9,14 +9,14 @@ def example():
                   {'name_in_text': '乙帅', 'profile_refs': ['p2'], 'identity_status': 'RESOLVED'}],
         'deliveries': [{'profile_ref': 'p1', 'subject_ruler_id': 'owner',
             'own_window_basis': '合成本任成果', 'achievement_refs': ['own']}]}}}
-    profiles = {'p1': {'profile_ref': 'p1', 'person': '甲帅', 'military_grade': 'top',
+    profiles = {'p1': {'profile_ref': 'p1', 'person': '甲帅',
         'consumed_achievements': [{'campaign_ref': 'own', 'canonical_label': '合成方向胜绩',
             'campaign_tier': 'A', 'result_direction': 'positive'}]},
-        'p2': {'profile_ref': 'p2', 'person': '乙帅', 'military_grade': 'elite', 'consumed_achievements': []}}
+        'p2': {'profile_ref': 'p2', 'person': '乙帅', 'consumed_achievements': []}}
     return row, profiles
 
 
-def test_current_talent_grade_and_bound_personal_result_are_distinct():
+def test_bound_result_needs_no_career_grade():
     row, profiles = example(); before = deepcopy(row)
     result = commander_projection(row, profiles)
     assert result['entries'][0]['qualification_status'] == 'OWN_WINDOW_SIGNIFICANT_RESULTS'
@@ -24,7 +24,7 @@ def test_current_talent_grade_and_bound_personal_result_are_distinct():
     assert 'military.html#commander=p1' in commander_html(result)
     assert result['entries'][0]['own_window_results'][0]['label'] == '合成方向胜绩'
     assert row == before
-    profiles['p1']['military_grade'] = 'important'
+    assert all('grade' not in entry and 'grade_label' not in entry for entry in result['entries'])
     assert commander_projection(row, profiles)['entries'][0]['qualification_status'] == 'OWN_WINDOW_SIGNIFICANT_RESULTS'
 
 
@@ -42,7 +42,7 @@ def test_identity_and_missing_link_do_not_invent_a_talent_grade():
     row['joint_assessment']['commander_evidence']['links'][0]['identity_status'] = 'PENDING'
     assert commander_projection(row, profiles)['entries'][0]['qualification_status'] == 'IDENTITY_PENDING'
     row['joint_assessment']['commander_evidence']['links'][0]['profile_refs'] = []
-    assert commander_projection(row, profiles)['entries'][0]['grade'] is None
+    assert commander_projection(row, profiles)['entries'][0]['qualification_status'] == 'UNLINKED'
     row['joint_assessment']['commander_evidence']['links'][0]['profile_refs'] = ['missing']
     with pytest.raises(ValueError, match='现行人才档案'):
         commander_projection(row, profiles)
