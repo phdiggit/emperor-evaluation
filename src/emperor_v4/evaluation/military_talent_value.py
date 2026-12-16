@@ -24,8 +24,12 @@ CAPABILITY_MODES = {"integrated_command", "independent_direction", "operational_
                     "tactical_execution", "authorization_only", "nominal_only", "unresolved"}
 PENDING_STATUSES = {"person_result_required", "failure_review_required", "source_conflict_unresolved"}
 POSITIVE_PRICE = {**TIER_VALUE, "S": 3.2}
-VALUE_VERSION = "MILITARY-VALUE-V3"
+FRONTLINE_PRICES = {("A", "D3"): 1.40, ("A", "D4"): 2.00,
+                    ("S-", "D3"): 3.00, ("S-", "D4"): 3.65}
+DECISIVE_ROLES = {"decisive_creator", "decisive_successor", "co_decisive"}
+VALUE_VERSION = "MILITARY-VALUE-V3.1"
 VALUE_POLICY = {"positive": "shared_0.83_with_value_floor", "negative": "major_by_domain_minor_0.82",
+                "difficulty_repeat": "frontline_decisive_A_or_higher_D3_D4_increment_0.90_minus_0.83",
                 "mixed": "separate_adjudicated_sides_one_episode", "comparison": "competition_rank_8_decimals",
                 "reliability": "independent_adjudication_not_net_value"}
 ROLE_LABELS = {"commander_in_chief": "主帅", "principal_commander": "主将",
@@ -126,7 +130,9 @@ def result_value(row: Mapping[str, Any]) -> float:
     # convention only applies the unmodified result base, without a difficulty premium.
     multiplier = DIFFICULTY.get(str(row.get("combat_difficulty")), 1.0)
     if direction == "positive":
-        return _product(tier, multiplier, CONTRIBUTION.get(str(row.get("decisive_relation")), 0.0))
+        price = FRONTLINE_PRICES.get((row.get("campaign_tier"), row.get("combat_difficulty")))
+        contribution = CONTRIBUTION.get(str(row.get("decisive_relation")), 0.0)
+        return _product(price, contribution) if price is not None else _product(tier, multiplier, contribution)
     return 0.0
 
 
@@ -191,6 +197,17 @@ def _weighted(queue: Sequence[Mapping[str, Any]]) -> list[float]:
             for i, x in enumerate(map(result_value, queue))]
 
 
+def _difficulty_repeat(queue: Sequence[Mapping[str, Any]]) -> float:
+    """Reweight only difficulty increments of independent frontline wins."""
+    increments = sorted((
+        result_value(r) - _product(POSITIVE_PRICE[r["campaign_tier"]], CONTRIBUTION[r["decisive_relation"]])
+        for r in queue if not _operational(r) and r.get("decisive_relation") in DECISIVE_ROLES
+        and r.get("campaign_tier") in {"A", "S-", "S", "S+"}
+        and r.get("combat_difficulty") in {"D3", "D4"}
+    ), reverse=True)
+    return sum(delta * (.90**i - .83**i) for i, delta in enumerate(increments))
+
+
 def net_value(profile: Mapping[str, Any]) -> dict[str, float]:
     queue = _positive_queue(positive_results(profile))
     amounts = _weighted(queue)
@@ -210,15 +227,18 @@ def net_value(profile: Mapping[str, Any]) -> dict[str, float]:
     for op in (False, True):
         wins = [result_value(r) for r in queue if _operational(r) == op
                 and r["campaign_tier"] not in ("B", "C")
-                and (op or r.get("decisive_relation") in {"decisive_creator", "decisive_successor", "co_decisive"})]
+                and (op or r.get("decisive_relation") in DECISIVE_ROLES)]
         credits.append(_credit(wins, round(major[op], 8)))
+    repeat = _difficulty_repeat(queue)
+    base_net = round(positive - gross + credits[0] + credits[1], 8)
     return {"frontline_positive": round(frontline, 9),
             "operational_positive": round(sum(amounts) - frontline, 9),
             "command_adverse": round(sum(credits) - gross, 8),
             "frontline_major": round(major[0], 8), "operational_major": round(major[1], 8),
             "ordinary_adverse": round(ordinary, 8), "frontline_credit": round(credits[0], 9),
             "operational_credit": round(credits[1], 9),
-            "net": round(positive - gross + credits[0] + credits[1], 8)}
+            "difficulty_repeat": round(repeat, 9),
+            "net": round(base_net + repeat, 8)}
 
 
 def _assign_ranks(profiles: Sequence[dict[str, Any]]) -> None:
@@ -374,7 +394,7 @@ def validate_career_coverage(profile: Mapping[str, Any]) -> None:
 def render_markdown(payload: Mapping[str, Any]) -> str:
     lines = ["# 武将战绩净值", "",
              "按战绩净值降序，同分并列，下一名跳号。合名和没有已计胜败的档案列在末尾。净值显示两位小数，名次按完整精度计算。“未系统复核”表示尚无完整履历复核记录，不能据此断定全胜。",
-             "同一情境的胜败分别去重。正绩按原值排序递减，重大败绩按前线和统筹分别有限减扣，普通损失另计。详见[成果净值](../../证据规则/公共成果登记与人物画像规则.md#成果净值)。", "",
+             "同一情境的胜败分别去重。正绩按原值排序递减，多次独立完成高难度重大前线战果另计难度增量复验。重大败绩按前线和统筹分别有限减扣，普通损失另计。详见[成果净值](../../证据规则/公共成果登记与人物画像规则.md#成果净值)。", "",
              f"共 {payload['profile_count']} 份档案，{sum(p['military_rank'] is not None for p in payload['profiles'])} 人入榜。", "",
              "| 名次 | 朝代 | 人物 | 履历覆盖 | 履历结构 | 净值 | 战役成果等级/难度组合 | 战役群名称/武将角色 |",
              "| ---: | --- | --- | --- | --- | ---: | --- | --- |"]

@@ -109,7 +109,7 @@ def test_mixed_result_direction_and_pending_boundary():
 def test_positive_diminishing_and_episode_deduplication():
     rows = [result(str(i)) for i in range(4)]
     p = {"consumed_achievements": rows, "negative_or_mixed_command_records": []}
-    assert net_value(p)["net"] == 3.86335875
+    assert net_value(p)["net"] == round(sum(.83**i + .4 * .9**i for i in range(4)), 8)
     assert net_value({**p, "consumed_achievements": rows + [deepcopy(rows[0])]}) == net_value(p)
     assert net_value({**p, "consumed_achievements": list(reversed(rows))}) == net_value(p)
 
@@ -220,10 +220,10 @@ def test_positive_and_adverse_phases_keep_both_without_extra_positive_thickness(
     p = {"consumed_achievements": [result("cycle")],
          "negative_or_mixed_command_records": [result("cycle", direction="negative")]}
     value = net_value(p)
-    assert value["frontline_positive"] == 1.25
+    assert value["frontline_positive"] == 1.4
     assert value["operational_positive"] == 0
     assert value["command_adverse"] == -1
-    assert value["net"] == .25
+    assert value["net"] == .4
 
 
 def test_refresh_preserves_source_and_stable_identity():
@@ -327,3 +327,26 @@ def test_career_review_requires_evidence_and_distinguishes_missing_review():
     with pytest.raises(ValueError):
         validate_career_coverage({"career_coverage_review": complete})
     validate_career_coverage({"career_coverage_review": dict(complete, reviewed_periods=["守城", "撤防"])})
+
+
+@pytest.mark.parametrize("tier,difficulty,price", [
+    ("A", "D3", 1.4), ("A", "D4", 2), ("S-", "D3", 3), ("S-", "D4", 3.65),
+])
+def test_frontline_price_before_contribution(tier, difficulty, price):
+    row = result("win", tier, difficulty, decisive_relation="co_decisive")
+    assert result_value(row) == pytest.approx(price * .85)
+    assert net_value({"consumed_achievements": [row]})["difficulty_repeat"] == 0
+
+
+def test_repeat_uses_independent_increments_instead_of_full_result_order():
+    wins = [result("a", "S-", "D3"), result("b", "A", "D4"),
+            result("c", "A", "D3", decisive_relation="co_decisive"),
+            result("a", "A", "D4"), result("d", "B", "D4"),
+            result("e", "S", "D4", decisive_relation="stage_executor"),
+            result("f", "S", "D4", consumption_mode="operational_result")]
+    # Increment order is 1, .8, .34 even though the S- win has the largest raw price.
+    expected = .8 * (.90 - .83) + .34 * (.90**2 - .83**2)
+    value = net_value({"consumed_achievements": wins})
+    assert value["difficulty_repeat"] == pytest.approx(expected)
+    assert value == net_value({"consumed_achievements": wins[::-1]})
+    assert value["net"] == pytest.approx(value["frontline_positive"] + value["operational_positive"] + expected)

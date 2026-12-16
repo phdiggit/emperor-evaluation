@@ -545,9 +545,10 @@
 
   function scoringGuide() {
     return `<details><summary>战绩净值怎么算？</summary>
-      <p><strong>净值＝正绩加权合计－实扣。</strong>同一人同一作战情境，正绩和损失各取原值最大的一笔。未系统复核表示尚无完整履历复核记录，不能据此断定全胜。</p>
-      <p><strong>原值</strong>　前线正绩按战果基础值乘本人难度和贡献系数，统筹正绩按基础值乘 0.45。损失按本人实际后果基础值乘责任系数，优势败绩加重 25%，统筹损失再乘 0.45。</p>
+      <p><strong>净值＝正绩加权合计＋高难度复验加值－实扣。</strong>同一人同一作战情境，正绩和损失各取原值最大的一笔。未系统复核表示尚无完整履历复核记录，不能据此断定全胜。</p>
+      <p><strong>原值</strong>　前线正绩按战果基础值乘本人难度，再乘贡献系数。其中 A/D3、A/D4、S-/D3、S-/D4 在乘贡献系数前分别取 1.40、2.00、3.00、3.65。统筹正绩按基础值乘 0.45。损失按本人实际后果基础值乘责任系数，优势败绩加重 25%，统筹损失再乘 0.45。</p>
       <p><strong>正绩</strong>　前线与统筹按原值从大到小合排，首笔全计，此后权重逐笔乘 0.83。原值超过 0.60 时，尾部权重至少为超出部分的 62.5%，这个下限最高为 25%。</p>
+      <p><strong>高难度复验</strong>　独立前线正绩中，取 A 及以上、D3 或 D4 且本人决定性创造、接续逆转或共同决定的战果。每笔比同档同贡献 D2 多出的部分从大到小排列，从第 0 笔起，逐笔乘以 0.90ⁱ − 0.83ⁱ 后相加。只有一笔时不加分。</p>
       <p><strong>损失</strong>　普通损失（B、C）另按从大到小合排，首笔全扣，此后权重逐笔乘 0.82。重大损失（A 及以上）按前线、统筹分开全额累计。只有同领域多笔合格的独立 A 及以上正绩才能减扣，最多减去可分摊金额的 25%。</p>
       <p><strong>名次</strong>　按保留八位小数的净值排名，同分并列，下一名跳号。页面按半偶舍入显示两位小数，显示相同也可能名次不同。</p>
     </details>`;
@@ -967,7 +968,7 @@
     if (sequence !== renderSequence) return;
     if (!profile) { app.innerHTML = '<div class="empty">统帅索引与正式分片失步。</div>'; return; }
     const ledger = profile.net_strategic_value_breakdown;
-    const breakdown = ledger && row.rank ? `<p>前线正绩 ${displayNet(ledger.frontline_positive)} · 统筹正绩 ${displayNet(ledger.operational_positive)} · 实扣 ${displayNet(Math.abs(ledger.command_adverse))}</p><details><summary>扣分明细</summary><p>前线重大原扣 ${displayNet(ledger.frontline_major)}，减扣 ${displayNet(ledger.frontline_credit)}。统筹重大原扣 ${displayNet(ledger.operational_major)}，减扣 ${displayNet(ledger.operational_credit)}。普通实扣 ${displayNet(ledger.ordinary_adverse)}。</p></details>` : "";
+    const breakdown = ledger && row.rank ? `<p>前线正绩 ${displayNet(ledger.frontline_positive)} · 统筹正绩 ${displayNet(ledger.operational_positive)} · 高难度复验 ${displayNet(ledger.difficulty_repeat)} · 实扣 ${displayNet(Math.abs(ledger.command_adverse))}</p><details><summary>扣分明细</summary><p>前线重大原扣 ${displayNet(ledger.frontline_major)}，减扣 ${displayNet(ledger.frontline_credit)}。统筹重大原扣 ${displayNet(ledger.operational_major)}，减扣 ${displayNet(ledger.operational_credit)}。普通实扣 ${displayNet(ledger.ordinary_adverse)}。</p></details>` : "";
     const achievements = profile.consumed_achievements || [];
     const adverseByRef = new Map();
     for (const item of [...asList(profile.failure_accountability), ...asList(profile.negative_or_mixed_command_records)]) {
