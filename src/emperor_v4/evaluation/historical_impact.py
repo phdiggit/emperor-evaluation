@@ -285,12 +285,22 @@ def render(payload: dict[str, Any], *, document_path: str = "") -> str:
             lines.extend([person_start(row['ruler_id']), f'<a id="person-{row["ruler_id"].lower()}"></a>', "", f"### {row['identity_label']}", "",
                 f"**总档：{row['public_grade']}·{PUBLIC_MEANINGS[row['public_grade']]}｜{row['impact_nature']}｜置信度：{confidence}**", "",
                 "；".join(f"{label}：{_dimension(row, d)}" for d, label in DIMENSIONS.items()) + "。", ""])
-            if story_sources := reading_story_sources(row):
+            story_sources = reading_story_sources(row)
+            if row.get("impact_nature_basis"):
+                lines.extend(["**影响性质依据：**" + row["impact_nature_basis"], ""])
+                indices = row.get("impact_nature_source_ref_indices", [])
+                if indices and story_sources:
+                    prefix = f'impact-source-{row["ruler_id"].lower()}-'
+                    links = [f'[〔{i + 1}〕](#{quote(prefix + str(i + 1))})' for i in indices]
+                    lines.extend(["施政依据　" + " · ".join(links), ""])
+                elif indices:
+                    lines.extend("- " + _source_label(row["source_refs"][i], document_path=document_path) for i in indices)
+                    lines.append("")
+            if story_sources:
                 lines.extend(_render_public_story(row, story_sources, document_path))
                 lines.extend([f"[返回{title}总表](#{section}-table)", "", PERSON_END, ""])
                 continue
             lines.extend(["**公开总档依据：**" + row["public_total_basis"], "",
-                *(["**影响性质依据：**" + row["impact_nature_basis"], ""] if row.get("impact_nature_basis") else []),
                 "**公开维度说明：**", "",
                 *[f"{label}：{causality['public_basis'] if d == 'personal_causality' else row['dimensions'][d]['public_basis']}"
                   for d, label in DIMENSIONS.items()], ""])
@@ -431,6 +441,8 @@ def verify(root: Path, *, check_reader: bool = True) -> dict[str, Any]:
             _validate_public_text(row.get("public_boundary"), "public_boundary", rid)
             if "impact_nature_basis" in row:
                 _validate_public_text(row["impact_nature_basis"], "impact_nature_basis", rid)
+            if "impact_nature_source_ref_indices" in row:
+                _validate_source_indices(row["impact_nature_source_ref_indices"], len(row["source_refs"]), "impact_nature_source_ref_indices", required=True)
             for dimension_key in DIMENSIONS:
                 dimension = row["dimensions"][dimension_key]
                 _validate_public_text(dimension.get("public_basis"), f"dimensions.{dimension_key}.public_basis", rid)
