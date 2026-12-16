@@ -115,6 +115,27 @@ def test_battle_evidence_keeps_a_personal_shortfall_separate_from_a_loss(tmp_pat
     assert [row["record"]["result_direction"] for row in rows] == ["negative", "objective_shortfall"]
 
 
+def test_declared_person_result_routes_to_shared_public_battle(tmp_path: Path):
+    import pytest
+    ref = dict(war_event_id="PERSON-ACTION", kind="result", ref="RESULT")
+    evidence = dict(ref, disposition="同情境合并", case_group="PUBLIC")
+    write_first_item_c(tmp_path / module.FIRST_ITEM_C_SETTLEMENT,
+                       "### 1. 甲\n- **公共战役证据链**：" + json.dumps([evidence]) +
+                       "\n- **战役清单引用**：" + json.dumps({"局部战果": ref}))
+    anchor = dict(anchor_kind="atomic", ruler="甲", anchor="局部战果",
+                  status="resolved_unique", battle_id="WRONG")
+    index = dict(records=[dict(id="PUBLIC"), dict(id="WRONG")], first_item_c_anchors=[anchor])
+    with pytest.raises(ValueError, match="引用不存在"):
+        module._reconcile_first_item_c(tmp_path, index)
+    write_json(tmp_path / module.BATTLE_DIR / "test.json", {"records": [
+        dict(war_event_id="PERSON-ACTION", record_level="person_command_result_registration",
+             settlement_scope="PERSON_RESULT_ONLY", public_outcome_registered=False)
+    ]})
+    module._reconcile_first_item_c(tmp_path, index)
+    assert anchor["battle_id"] == "PUBLIC"
+    assert index["first_item_c_anchor_lookup"]["局部战果"] == "PUBLIC"
+
+
 def test_first_item_c_anchor_binds_only_unique_matching_battle(tmp_path: Path):
     write_json(tmp_path / module.BATTLE_MANIFEST, {"record_count": 2})
     write_json(

@@ -442,21 +442,68 @@ def _recount_anchor_stats(anchors: list[dict[str, Any]]) -> dict[str, int]:
     return stats
 
 
+def _declared_battle_targets(path: Path) -> dict[tuple[str, str], tuple[str, str | None]]:
+    """Keep the declared personal result and its explicitly shared campaign together."""
+    targets = {}
+    if not path.exists():
+        return targets
+    text = path.read_text(encoding="utf-8-sig")
+    sections = list(_CORE.SECTION_RE.finditer(text))
+    for i, heading in enumerate(sections):
+        end = sections[i + 1].start() if i + 1 < len(sections) else len(text)
+        fields = dict(re.findall(r"^- \*\*(战役清单引用|公共战役证据链)\*\*：(.*)$",
+                                 text[heading.end():end], re.M))
+        if len(fields) != 2:
+            continue
+        def identity(row):
+            return row["war_event_id"], row["kind"], row["ref"]
+        evidence = {identity(row): row for row in json.loads(fields["公共战役证据链"])
+                    if row["disposition"] in {"采用", "同情境合并"}}
+        for name, ref in json.loads(fields["战役清单引用"]).items():
+            row = evidence.get(identity(ref))
+            if row:
+                group = row.get("case_group") if row["disposition"] == "同情境合并" else None
+                targets[heading["name"].strip(), name] = row["war_event_id"], group
+    return targets
+
+
 def _reconcile_first_item_c(root: Path, battle_index: dict[str, Any]) -> None:
     anchors = battle_index.get("first_item_c_anchors") or []
-    if not any(item.get("status") == "unresolved_atomic" for item in anchors if isinstance(item, dict)):
-        # Still normalize the expanded diagnostics schema for downstream readers.
-        battle_index["first_item_c_anchor_stats"] = _recount_anchor_stats(anchors)
-        return
-    routes, group_candidates = _collect_registry_routes(root)
-    evidence = _commander_evidence_rows(root, routes, group_candidates)
-    public_rows = _public_battle_rows(root)
+    targets = _declared_battle_targets(root / _CORE.FIRST_ITEM_C_SETTLEMENT)
+    public_ids = {row["id"] for row in battle_index["records"]}
+    evidence = None
+    personal_ids = None
     for anchor in anchors:
-        if not isinstance(anchor, dict) or anchor.get("status") != "unresolved_atomic":
+        if anchor.get("anchor_kind") != "atomic":
             continue
+        declared = targets.get((anchor["ruler"], anchor["anchor"]))
+        if declared:
+            target, group = declared
+            if target not in public_ids:
+                if personal_ids is None:
+                    personal_ids = {
+                        record["war_event_id"] for shard in (root / _CORE.BATTLE_DIR).glob("*.json")
+                        for record in _CORE._load(shard).get("records", [])
+                        if _CORE.person_only_registration(record)
+                    }
+                if target not in personal_ids:
+                    raise ValueError(f"第一项C战役引用不存在：{target}")
+                target = group if group in public_ids else None
+            if target:
+                anchor.update(status="resolved_unique", resolution_mode="registry_ref",
+                              battle_id=target, candidate_count=1)
+                continue
+        if anchor.get("status") != "unresolved_atomic":
+            continue
+        if evidence is None:
+            routes, group_candidates = _collect_registry_routes(root)
+            evidence = _commander_evidence_rows(root, routes, group_candidates)
+            public_rows = _public_battle_rows(root)
         decision = _resolve_registry_evidence(anchor, evidence, public_rows)
         if decision:
             anchor.update(decision)
+        elif declared:
+            anchor.update(status="search_only_unbound_registry", resolution_mode="unbound_registry")
     battle_index["first_item_c_anchor_stats"] = _recount_anchor_stats(anchors)
     lookup = _CORE._anchor_lookup(anchors)
     battle_index["first_item_c_anchor_lookup"] = lookup
