@@ -33,9 +33,10 @@ assert.equal(vm.runInContext("performanceScore(net,'first')",ctx),'不适用');
 assert.equal(vm.runInContext("performanceScore(net,'fourth')",ctx),'未确认独立变化');
 assert.equal(JSON.stringify(ctx.net),before);
 vm.runInContext('meritTierPreview=true',ctx);
+ctx.DATA.public_score_scale={merit_trial:{bands:[{label:'庸',minimum_score:40}]}};
 ctx.net.public_scores.total.trial_tier={code:'hun',label:'昏',display_label:'昏上',score:39.5,position:'上',boundary_neighbor:'庸'};
 output=vm.runInContext('performanceScore(net)',ctx);
-assert.ok(output.includes('昏上')&&output.includes('近庸档界')&&!output.includes('高位'));
+assert.ok(output.includes('昏上')&&output.includes('40 分起评为「庸」')&&!output.includes('高位'));
 delete ctx.net.public_scores.total.trial_tier;
 delete ctx.net.public_scores.second.trial_rating;
 for(const key of ['total','second']){
@@ -58,14 +59,14 @@ const source=template.slice(template.indexOf('function performanceScore('),templ
 const ctx={esc:String,DATA:{records:[],public_score_scale:__META__}};
 vm.createContext(ctx);vm.runInContext(source,ctx);
 let html=vm.runInContext('performanceScaleHelp()',ctx);
-assert.ok(html.includes('适用者零净分对应0'));
+assert.ok(html.includes('适用奠基评价且扣除成本后净分为零的人物显示0分'));
 assert.ok(html.includes('文明净增量不经过这条曲线'));
 assert.ok(!html.includes('综合绩效（原方案对照）'));
 vm.runInContext('meritTierPreview=false',ctx);
 html=vm.runInContext('performanceScaleHelp()',ctx);
 const meta=ctx.DATA.public_score_scale;
 assert.ok(html.includes('文明的原分零点对应'+meta.scales.fourth.anchors[0][1]));
-assert.ok(!html.includes('适用者零净分对应0'));
+assert.ok(!html.includes('适用奠基评价且扣除成本后净分为零的人物显示0分'));
 assert.ok(!html.includes('文明净增量不经过这条曲线'));
 assert.ok(html.includes('综合绩效（原方案对照）'));
 assert.ok(!html.includes('综合绩效（五档十五级试读）'));

@@ -45,7 +45,7 @@ async function requireReaderTextVersion(text, expected) {
  if (!expected || actual !== expected) throw Object.assign(new Error('阅读资料已更新，请刷新页面后继续。'), {readerVersionMismatch:true});
  return text;
 }
-const state={q:'',polity:'',scope:'main',sort:'time',compare:[],grade:'',scale:'',differences:false,filtersOpen:false,homeView:'simple'};
+const state={q:'',polity:'',scope:'main',sort:'net',compare:[],grade:'',scale:'',differences:false,filtersOpen:false,homeView:'simple'};
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const number=v=>typeof v==='number'?v.toFixed(2):'—';
 const scoreNumber=v=>typeof v==='number'?v.toFixed(1):'—';
@@ -54,17 +54,41 @@ function performanceScore(net, key='total') {
  if(value?.state==='NOT_APPLICABLE')return '不适用';
  if(value?.state==='NO_CONFIRMED_CHANGE')return '未确认独立变化';
  if(value?.state!=='SCORED')return '—';
+ if(key==='first'){
+  const bonus=value.trial_rating?.score;
+  if(!Number.isFinite(bonus))return '—';
+  const place=meritTierPreview?componentPlace(net,key):'';
+  return `${place?`<span class="component-place">${place}</span> `: ''}<span class="founder-net-bonus">净加分 ${bonus>0?'+':''}${esc(bonus)}</span>`;
+ }
  if(key==='total'&&meritTierPreview&&value.trial_tier){
   const t=value.trial_tier;
-  return `<span class="merit-tier-result" data-tier="${esc(t.code)}"><span class="merit-tier-name">${esc(t.display_label)}</span><span class="merit-tier-score">${t.score.toFixed(1)}<small>分</small></span>${t.boundary_neighbor?`<span class="merit-tier-boundary" title="分数距档界不超过${DATA.public_score_scale?.merit_trial?.boundary_distance??1}分；这是数值位置提示，不是史料置信度。">近${esc(t.boundary_neighbor)}档界</span>`:''}</span>`;
+  const boundary=t.boundary_neighbor&&DATA.public_score_scale?.merit_trial?.bands?.find(b=>b.label===(t.position==='上'?t.boundary_neighbor:t.label));
+  const threshold=boundary?`<span class="merit-tier-boundary">${esc(boundary.minimum_score)} 分起评为「${esc(boundary.label)}」</span>`:'';
+  return `<span class="merit-tier-result" data-tier="${esc(t.code)}"><span class="merit-tier-name">${esc(t.display_label)}</span><span class="merit-tier-score">${t.score.toFixed(1)}<small>分</small></span>${threshold}</span>`;
  }
  if(key!=='total'&&meritTierPreview&&value.trial_rating){
   const t=value.trial_rating;
-  if(t.kind==='signed_increment')return `<span class="increment-result" data-direction="${t.score>0?'positive':t.score<0?'negative':'balanced'}"><span>${t.score>0?'+':''}${t.score.toFixed(1)}<small>净增量${t.score===0?' · 正负相抵':''}</small></span><small class="increment-balance">正向 +${t.positive_gross.toFixed(1)} · 负向 ${t.negative_gross?'−':''}${t.negative_gross.toFixed(1)}</small></span>`;
-  return `<span class="component-score-result">${t.score.toFixed(1)}<small>分 · ${esc(t.grade)}</small></span>`;
+  const place=componentPlace(net,key);
+  const position=place?`<span class="component-place">${place}</span> `:'';
+  if(t.kind==='signed_increment')return `${position}<span class="increment-result" data-direction="${t.score>0?'positive':t.score<0?'negative':'balanced'}"><span>${t.score>0?'+':''}${t.score.toFixed(1)}<small>净增量${t.score===0?' · 正负相抵':''}</small></span><small class="increment-balance">正向 +${t.positive_gross.toFixed(1)} · 负向 ${t.negative_gross?'−':''}${t.negative_gross.toFixed(1)}</small></span>`;
+  return `${position}<span class="component-score-result">${t.score.toFixed(1)}<small>分 · ${esc(t.grade)}</small></span>`;
  }
  if(meritTierPreview)return '<span class="muted">展示数据待同步</span>';
  return `${value.score.toFixed(1)} <span class="performance-grade">${esc(value.grade)}</span>`;
+}
+function componentPlace(net,key){
+ const place=net?.component_positions?.[key];
+ if(!place||net.public_scores?.[key]?.state!=='SCORED')return '';
+ return `第 ${place.rank} 名 / ${place.count} 人`;
+}
+function commonScoreNote(net){
+ const total=net?.public_scores?.total;
+ if(!meritTierPreview||!total?.trial_tier||!Number.isFinite(total.common_display_score))return '';
+ const parts=[];
+ if(net.first_item_add_on)parts.push('奠基');
+ if(net.fourth_item_adjustment)parts.push('文明');
+ if(!parts.length)return '';
+ return `治国与军事合看 ${total.common_display_score.toFixed(1)} 分，计入${parts.join('和')}后为 ${total.trial_tier.score.toFixed(1)} 分。`;
 }
 let meritTierPreview=true;
 function meritTrialHelp(){
@@ -80,7 +104,8 @@ function scoreReadingNote(net, key='total') {
  const value=net?.public_scores?.[key];
  if(value?.state==='NOT_APPLICABLE')return '奠基评价限于建国、复国或统一的主链。';
  if(value?.state!=='SCORED')return '';
- if(key==='total')return '综合展示分由计分原分换算；名次按原分排序。';
+ if(key==='total')return commonScoreNote(net)||'综合展示分由计分原分换算；名次按原分排序。';
+ if(key==='first')return '按本项结算净分折算，计入综合原分。';
  if(key==='fourth'&&meritTierPreview)return '净增量＝正向贡献减负向损害；直接计入原分总分。';
  return '本项展示分由原分单独换算，不能与其他展示分相加。';
 }
@@ -90,12 +115,11 @@ function performanceScaleHelp(net){
  const ranges=meta.bands.map((b,i)=>`${esc(b.grade)}：${b.minimum}${i?'—不足'+meta.bands[i-1].minimum:'—100'}分`).join('；');
  const raw=net?`<p>计分原分 ${number(net.total_score)} = 治国 ${number(net.second_item_score)} + 军事 ${number(net.third_item_score)} + 奠基附加 ${number(net.first_item_add_on)} + 文明调整 ${number(net.fourth_item_adjustment)}。</p>`:'';
  const component=meta.component_trial;
- const scales=meritTierPreview?[meta.scales.total_trial,...Object.values(component?.scales||{})]:Object.entries(meta.scales).filter(([key])=>key!=='total_trial').map(([,s])=>s);
+ const scales=meritTierPreview?[meta.scales.total_trial,...Object.values(component?.scales||{})]:Object.entries(meta.scales).filter(([key])=>key!=='total_trial'&&key!=='first').map(([,s])=>s);
  const componentBands=component?.bands||[];
- const founderBands=component?.founder_bands||[];
- const curveNote=meritTierPreview?'奠基以附加折算前的净分换算，适用者零净分对应0；治国与军事低于零的原分保留负向层次。文明净增量不经过这条曲线。':'原方案中，综合、奠基、治国与军事的原分零点对应40，文明的原分零点对应60。五项都按各自锚点换算；奠基以附加折算前的净分换算，不适用仍不补零。';
- const componentGuide=meritTierPreview&&component?`<details class="component-scale-guide"><summary>各分项怎样读分？</summary><p>奠基和军事使用已扣除各自成本的净分。</p><div class="table-wrap"><table><thead><tr><th>展示分</th><th>奠基贡献与能力</th><th>治国／军事表现</th></tr></thead><tbody>${componentBands.map((b,i)=>`<tr><td>${b.minimum} 至${i?'不足 '+componentBands[i-1].minimum:'不足 100'}</td><td>${esc(founderBands[i]?.grade)}</td><td>${esc(b.grade)}</td></tr>`).join('')}</tbody></table></div><p>适用奠基评价且扣除成本后净分为零的人物显示0分。评价范围外的人物标作“不适用”。</p><p>文明与国家整合分别列出正向贡献和负向损害。净额为零时，页面会区分“正负相抵”和“未确认独立变化”。</p></details>`:'';
- return `<details class="score-reading-help"><summary>分数怎么算？</summary><div class="score-reading-basics"><p>先合计计分原分并排出名次，再换算综合展示分。画像与历史影响各自呈现。奠基、治国和军事的展示分各用独立尺度。</p><p><strong>文明${meritTierPreview?'净增量':'展示分'}：</strong>${meritTierPreview?'正向贡献减负向损害，净额直接计入原分总分。':'当前为原方案的独立换算分；原分净额才参与总分，60表示正负相抵。'}</p>${raw}</div>${meritTierPreview?meritTrialHelp():''}${componentGuide}<details class="performance-scale-help"><summary>展示分、净增量与计分原分</summary><p>名次使用完整原分，展示分相同的人也可能排在不同位置。</p><p>换算分截取一位小数，文明净增量采用正式值。${meritTierPreview?'综合档位沿用已选方案，分项采用校准量尺与中文评价。':'原方案字母档沿用以下分界：'+ranges+'。文明原方案以60表示相抵，默认校准方案以有符号净额表达。'}</p><details><summary>换算锚点</summary><div class="table-wrap"><table><thead><tr><th>量尺</th><th>原分 → 展示值</th></tr></thead><tbody>${scales.map(s=>`<tr><td>${esc(s.label)}</td><td>${s.anchors.map(([x,y])=>`${x} → ${y}`).join('；')}</td></tr>`).join('')}</tbody></table></div><p>相邻锚点间线性换算；95以上逐渐趋近100，最高显示99.9，因此高分端的原分差距会被压缩。${curveNote}</p></details></details></details>`;
+ const curveNote=meritTierPreview?'治国与军事低于零的原分保留负向层次。文明净增量不经过这条曲线。':'原方案中，综合、治国与军事的原分零点对应40，文明的原分零点对应60。奠基直接列计入综合原分的净加分。';
+ const componentGuide=meritTierPreview&&component?`<details class="component-scale-guide"><summary>各分项怎样读分？</summary><p>奠基与统一列出本人取得的成果，以及扣除军事成本后折算的净加分。</p><div class="table-wrap"><table><thead><tr><th>展示分</th><th>治国／军事表现</th></tr></thead><tbody>${componentBands.map((b,i)=>`<tr><td>${b.minimum} 至${i?'不足 '+componentBands[i-1].minimum:'不足 100'}</td><td>${esc(b.grade)}</td></tr>`).join('')}</tbody></table></div><p>适用奠基评价且扣除成本后净分为零的人物显示0分。评价范围外的人物标作“不适用”。</p><p>文明与国家整合分别列出正向贡献和负向损害。净额为零时，页面会区分“正负相抵”和“未确认独立变化”。</p></details>`:'';
+ return `<details class="score-reading-help"><summary>分数怎么算？</summary><div class="score-reading-basics"><p>先合计计分原分并排出名次，再换算综合展示分。画像与历史影响各自呈现。治国与军事各用独立尺度；奠基净加分直接计入综合原分。</p><p><strong>文明${meritTierPreview?'净增量':'展示分'}：</strong>${meritTierPreview?'正向贡献减负向损害，净额直接计入原分总分。':'当前为原方案的独立换算分；原分净额才参与总分，60表示正负相抵。'}</p>${raw}</div>${meritTierPreview?meritTrialHelp():''}${componentGuide}<details class="performance-scale-help"><summary>展示分、净增量与计分原分</summary><p>名次使用完整原分，展示分相同的人也可能排在不同位置。</p><p>换算分截取一位小数，文明净增量采用正式值。${meritTierPreview?'综合档位沿用已选方案，分项采用校准量尺与中文评价。':'原方案字母档沿用以下分界：'+ranges+'。文明原方案以60表示相抵，默认校准方案以有符号净额表达。'}</p><details><summary>换算锚点</summary><div class="table-wrap"><table><thead><tr><th>量尺</th><th>原分 → 展示值</th></tr></thead><tbody>${scales.map(s=>`<tr><td>${esc(s.label)}</td><td>${s.anchors.map(([x,y])=>`${x} → ${y}`).join('；')}</td></tr>`).join('')}</tbody></table></div><p>相邻锚点间线性换算；95以上逐渐趋近100，最高显示99.9，因此高分端的原分差距会被压缩。${curveNote}</p></details></details></details>`;
 }
 const conf=v=>({HIGH:'高',MEDIUM:'中',LOW:'低'}[v]||'未列');
 const pos=v=>({HIGH:'高位',MID:'中位',LOW:'低位'}[v]||'');
@@ -456,12 +480,12 @@ function impactStory(r,idSuffix,compact,openTotal){
   <ul>${h.related_fact_entries.map(ref=>impactSourceCard(ref,r)).join('')}</ul></details>`:'';
  return `${compact?'':'<h2 class="evidence-card-title">历史影响详情</h2>'}
  <details id="${id('history-core-chains')}" class="impact-core-chains impact-evidence-fold"${compact?'':' open'}><summary>主要影响轨迹</summary>${tracks}</details>
- <details${openTotal?' open':''}><summary>为什么是这个档位</summary>${prose(h.public_total_basis)}</details>
+ <details id="${id('history-total-basis')}"${openTotal?' open':''}><summary>为什么是这个档位</summary>${prose(h.public_total_basis)}</details>
  ${dimensions}
  <details id="${id('history-judgment-boundary')}"><summary>评价时期与把握</summary>${prose(h.public_boundary)}${prose(h.confidence_basis)}</details>
  ${catalogue}${related}`;
 }
-function historySections(r,idSuffix='',compact=false,openTotal=false){
+function historySections(r,idSuffix='',compact=false,openTotal=false,natureShown=false){
  if(r.impact.reading_story_sources)return impactStory(r,idSuffix,compact,openTotal);
  const h=r.impact,chains=h.macro_chains||[];
  const scopeReview=h.scope_assessment||h.scope_review||{},depthReview=h.depth_review||{},causalReview=h.causal_review||{},paradigmReview=h.paradigm_review||{};
@@ -493,7 +517,7 @@ function historySections(r,idSuffix='',compact=false,openTotal=false){
  const causalBasis=causality.public_basis?impactDimensionPublicText('personal_causality',causality.public_basis):publicBasis('personal_causality');
  const causalBody=`${prose(causalBasis)}${counterfactual?`<div class="label">如果没有这个人</div>${prose(counterfactual)}`:''}${prose(counterfactualConditions)}${personalBoundary?`<div class="label">详细归责边界</div>${prose(personalBoundary)}`:''}${dimensionSources(causalIndices,'因果依据')}`;
  const paradigmBody=`${prose(publicBasis('paradigm'))}${paradigmReceptionProse(paradigmReview)}${dimensionSources(paradigmIndices,'范式依据')}`;
- return `${compact?'':'<h2 class="evidence-card-title">历史影响详情</h2>'}<details${openTotal?' open':''}><summary>历史影响量级为什么这样定？</summary>${prose(impactTotalPublicText(h))}</details>${h.impact_nature_basis?`<details><summary>影响性质为何是${esc(h.impact_nature)}？</summary>${prose(impactPublicText(h.impact_nature_basis))}</details>`:''}${compact?impactScaleNote():''}<details id="${mainChainId}" class="impact-core-chains impact-evidence-fold"><summary>主要历史变化</summary>${chains.map(c=>`<details id="${hid(`chain-${c.chain_id}`)}"><summary>${esc(impactPublicText(c.title))}</summary>${prose(impactPublicText(c.narrative))}${impactSourceList(r,c.source_ref_indices,'本链依据')}</details>`).join('')}${contextualFacts?`<details><summary>历史背景</summary>${contextualFacts}</details>`:''}</details>${dimension('scope','影响范围','实际改写覆盖了哪些政治空间、政治主体或国家关键接口。',scopeBody)}${dimension('depth_duration','深度与持续','本人退出后哪些结构继续约束后继。',depthBody)}${dimension('personal_causality','个人因果','这些变化有多少真正依赖本人。',causalBody)}${dimension('paradigm','政治范式','后世最高权力是否把本人或其治世作为政治参照并实际使用。',paradigmBody)}<details id="${hid('history-judgment-boundary')}" class="impact-dimension-section impact-boundary impact-evidence-fold"><summary><span>判断边界</span><span class="subline">判断把握：${conf(h.confidence)}</span></summary>${evidenceBoundary.length?prose(evidenceBoundary):'<p class="subline">当前正式记录未另列补充边界。</p>'}</details>${impactSourceOverview(r,overviewId,sourceBindings)}`;
+ return `${compact?'':'<h2 class="evidence-card-title">历史影响详情</h2>'}<details id="${hid('history-total-basis')}"${openTotal?' open':''}><summary>历史影响量级为什么这样定？</summary>${prose(impactTotalPublicText(h))}</details>${h.impact_nature_basis&&!natureShown?`<details><summary>影响性质为何是${esc(h.impact_nature)}？</summary>${prose(impactPublicText(h.impact_nature_basis))}</details>`:''}${compact?impactScaleNote():''}<details id="${mainChainId}" class="impact-core-chains impact-evidence-fold"><summary>主要历史变化</summary>${chains.map(c=>`<details id="${hid(`chain-${c.chain_id}`)}"><summary>${esc(impactPublicText(c.title))}</summary>${prose(impactPublicText(c.narrative))}${impactSourceList(r,c.source_ref_indices,'本链依据')}</details>`).join('')}${contextualFacts?`<details><summary>历史背景</summary>${contextualFacts}</details>`:''}</details>${dimension('scope','影响范围','实际改写覆盖了哪些政治空间、政治主体或国家关键接口。',scopeBody)}${dimension('depth_duration','深度与持续','本人退出后哪些结构继续约束后继。',depthBody)}${dimension('personal_causality','个人因果','这些变化有多少真正依赖本人。',causalBody)}${dimension('paradigm','政治范式','后世最高权力是否把本人或其治世作为政治参照并实际使用。',paradigmBody)}<details id="${hid('history-judgment-boundary')}" class="impact-dimension-section impact-boundary impact-evidence-fold"><summary><span>判断边界</span><span class="subline">判断把握：${conf(h.confidence)}</span></summary>${evidenceBoundary.length?prose(evidenceBoundary):'<p class="subline">当前正式记录未另列补充边界。</p>'}</details>${impactSourceOverview(r,overviewId,sourceBindings)}`;
 }
 
 const format=t=>esc(t).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
@@ -811,8 +835,8 @@ function comparePicker(replaceIndex=null){
 
 function home(){
  if(history.state?.homeFilters)Object.assign(state,history.state.homeFilters);
- nav('home');screen.innerHTML=`<section class="hero home-hero"><div><div class="eyebrow">三重视角</div><h1>成效、才具、历史回声。</h1><p class="muted">同一个人，从统治成效、做事能力与历史后效三个角度一起读。</p></div><div class="legend"><div><b>统治绩效</b><p>看统治留下的结果、表现与可归责代价</p></div><div><b>人物画像</b><p>面对不同问题时，表现出的能力与权力风格</p></div><div><b>历史影响</b><p>改变了多大范围的历史路径，又持续了多久</p></div></div></section>
- ${performanceScaleHelp()}<div class="toolbar home-toolbar"><input id="search" aria-label="搜索人物" placeholder="搜索姓名、帝号、朝代" value="${esc(state.q)}"><select id="polity" aria-label="朝代"><option value="">全部朝代</option>${historicalPolities().map(p=>`<option ${p===state.polity?'selected':''}>${esc(p)}</option>`).join('')}</select><label class="governance-filter"><span>治理范围</span> <select id="governance-scale" aria-label="治理范围"><option value="">全部治理范围</option>${Object.entries(governanceScales).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label><button id="show-performance" type="button">绩效榜</button><button id="toggle-home-view" type="button">完整表格</button><button id="toggle-filters" type="button" aria-controls="advanced-filters" aria-expanded="${state.filtersOpen}">更多筛选</button><div id="advanced-filters" class="home-advanced" ${state.filtersOpen?'':'hidden'}><label><span>样本范围</span><select id="scope"><option value="main">正式评价对象</option><option value="supplementary">补充历史样本</option></select></label><label><span>排序方式</span><select id="sort"><option value="time">历史顺序</option><option value="net">正式总分</option><option value="impact">历史影响总等级</option></select></label><label><span>影响等级</span><select id="impact-filter"><option value="">全部影响等级</option>${DATA.impact_grades.map(g=>`<option>${esc(g)}</option>`).join('')}</select></label></div><div class="home-filter-meta"><span class="count" id="count" role="status"></span><span id="filter-state" class="subline" aria-live="polite"></span><button id="clear-filters" class="back" type="button">清除筛选</button></div></div><p class="subline">治理范围与结构只作背景，排名未按规模难度调整。名次区间仅含已测算的史料解释，其他人的评分与权重保持不变。</p><div id="rows"></div><p class="footer-note">正式评价对象 ${DATA.main_count} 人 · 统治绩效入榜 ${DATA.ranked_count} 人 · 补充历史样本 ${DATA.supplementary_count} 人。</p><p class="toast" id="selection" aria-live="polite"></p>`;
+ nav('home');screen.innerHTML=`<section class="hero home-hero"><div><h1 id="home-title">统治绩效榜</h1><p class="muted" id="home-intro"></p></div><details class="rank-help"><summary>榜单说明</summary><p class="subline">治理范围与结构只作背景，排名未按规模难度调整。名次范围只考虑这位人物的史料分歧，其他人都按当前得分参排。</p><p>分项位次按上榜人物实际计入总分的该项原分排列，同分并列。奠基只在适用者中比较。各项位次后的数字是比较人数。</p>${performanceScaleHelp()}${rankReadingGuide()}</details></section>
+ <div class="toolbar home-toolbar"><input id="search" aria-label="搜索人物" placeholder="搜索姓名、帝号、朝代" value="${esc(state.q)}"><select id="polity" aria-label="朝代"><option value="">全部朝代</option>${historicalPolities().map(p=>`<option ${p===state.polity?'selected':''}>${esc(p)}</option>`).join('')}</select><label class="governance-filter"><span>治理范围</span> <select id="governance-scale" aria-label="治理范围"><option value="">全部治理范围</option>${Object.entries(governanceScales).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label><button id="show-performance" type="button">绩效榜</button><button id="toggle-home-view" type="button">完整表格</button><button id="toggle-filters" type="button" aria-controls="advanced-filters" aria-expanded="${state.filtersOpen}">更多筛选</button><div id="advanced-filters" class="home-advanced" ${state.filtersOpen?'':'hidden'}><label><span>样本范围</span><select id="scope"><option value="main">正式评价对象</option><option value="supplementary">补充历史样本</option></select></label><label><span>排序方式</span><select id="sort"><option value="time">历史顺序</option><option value="net">正式总分</option><option value="impact">历史影响总等级</option></select></label><label><span>影响等级</span><select id="impact-filter"><option value="">全部影响等级</option>${DATA.impact_grades.map(g=>`<option>${esc(g)}</option>`).join('')}</select></label></div><div class="home-filter-meta"><span class="count" id="count" role="status"></span><span id="filter-state" class="subline" aria-live="polite"></span><button id="clear-filters" class="back" type="button">清除筛选</button></div></div><div id="rows"></div><p class="footer-note">正式评价对象 ${DATA.main_count} 人 · 统治绩效入榜 ${DATA.ranked_count} 人 · 补充历史样本 ${DATA.supplementary_count} 人。</p><p class="toast" id="selection" aria-live="polite"></p>`;
  document.getElementById('show-performance').onclick=()=>{
   if(state.sort==='net')state.sort='time';
   else Object.assign(state,{sort:'net',scope:'main',homeView:'simple'});
@@ -823,7 +847,7 @@ function home(){
  if(homeViewToggle)homeViewToggle.onclick=()=>{state.homeView=state.homeView==='full'?'simple':'full';renderRows()};
  document.getElementById('toggle-filters').onclick=()=>{state.filtersOpen=!state.filtersOpen;updateHomeFilterState()};
  for(const [id,key] of [['scope','scope'],['sort','sort'],['impact-filter','grade'],['governance-scale','scale']])document.getElementById(id).value=state[key];
- for(const [id,key] of [['search','q'],['polity','polity'],['scope','scope'],['sort','sort'],['impact-filter','grade'],['governance-scale','scale']])document.getElementById(id).addEventListener(id==='search'?'input':'change',e=>{state[key]=e.target.value;renderRows()});document.getElementById('clear-filters').onclick=()=>{Object.assign(state,{q:'',polity:'',scope:'main',grade:'',scale:'',sort:'time'});for(const [id,key] of [['search','q'],['polity','polity'],['scope','scope'],['sort','sort'],['impact-filter','grade'],['governance-scale','scale']])document.getElementById(id).value=state[key];renderRows();document.getElementById('search').focus()};renderRows();}
+ for(const [id,key] of [['search','q'],['polity','polity'],['scope','scope'],['sort','sort'],['impact-filter','grade'],['governance-scale','scale']])document.getElementById(id).addEventListener(id==='search'?'input':'change',e=>{state[key]=e.target.value;renderRows()});document.getElementById('clear-filters').onclick=()=>{Object.assign(state,{q:'',polity:'',scope:'main',grade:'',scale:'',sort:'net',homeView:'simple'});for(const [id,key] of [['search','q'],['polity','polity'],['scope','scope'],['sort','sort'],['impact-filter','grade'],['governance-scale','scale']])document.getElementById(id).value=state[key];renderRows();document.getElementById('search').focus()};renderRows();}
 function homeFilterDescription(){
  const parts=[state.scope==='supplementary'?'补充历史样本':'正式评价对象'];
  if(state.polity)parts.push(state.polity);
@@ -852,13 +876,16 @@ function updateHomeFilterState(){
  sort.value=state.sort;
  scale.disabled=supplementary;
  scale.value=state.scale;
- document.getElementById('show-performance').textContent=state.sort==='net'?'返回人物总览':'绩效榜';
+ const ranking=state.sort==='net';
+ document.getElementById('home-title').textContent=ranking?'统治绩效榜':'人物总览';
+ document.getElementById('home-intro').textContent=ranking?'按治国、军事边疆、政权奠基和文明贡献的综合原分排名。人物画像与历史影响另列。':'按姓名或帝号找人，也可以按朝代浏览统治绩效、人物画像和历史影响。';
+ document.getElementById('show-performance').textContent=ranking?'历史顺序':'绩效榜';
  advanced.hidden=!state.filtersOpen;
  toggle.setAttribute('aria-expanded',String(state.filtersOpen));
- const count=Number(state.scope!=='main')+Number(state.sort!=='time')+Number(!!state.grade);
+ const count=Number(state.scope!=='main')+Number(state.sort!=='net')+Number(!!state.grade);
  toggle.textContent=(state.filtersOpen?'收起筛选':'更多筛选')+(count?' · '+count:'');
  summary.textContent=homeFilterDescription()+(supplementary?'。补充样本仅评价历史影响，治理范围筛选和正式总分排序仅适用于正式评价对象。':'');
- document.getElementById('clear-filters').disabled=!state.q&&!state.polity&&state.scope==='main'&&!state.grade&&!state.scale&&state.sort==='time';
+ document.getElementById('clear-filters').disabled=!state.q&&!state.polity&&state.scope==='main'&&!state.grade&&!state.scale&&state.sort==='net';
  saveHomeFilters();
 }
 const missingNetLabels={
@@ -885,7 +912,7 @@ function firstRawScore(n){
 }
 function firstAddOnValue(n){
  if(!n||n.first_item_status!=='APPLICABLE')return '—';
- return scoreNumber(n.first_item_add_on);
+ return String(n.first_item_add_on);
 }
 function firstAddOnNote(n){
  if(!n)return '';
@@ -895,7 +922,7 @@ function firstAddOnNote(n){
  return '';
 }
 function firstAddOnComponent(n){
- return `<div class="component"><span>政权奠基与统一</span><b>${performanceScore(n,'first')}</b></div>`;
+ return `<div class="component"><span>政权奠基与统一</span><b>${performanceScore(n,'first')}</b><small>${esc(n.public_scores?.first?.trial_rating?.outcome||'')}</small></div>`;
 }
 function compareFirstAddOn(r){return performanceScore(r?.net,'first');}
 const governanceScales={LOCAL:'局部',REGIONAL:'区域',MACROREGIONAL:'广域',EMPIRE:'超广域'};
@@ -920,8 +947,46 @@ function governancePeers(r){
   .sort((a,b)=>Math.abs(a.net.total_score-r.net.total_score)-Math.abs(b.net.total_score-r.net.total_score)||a.net.rank-b.net.rank).slice(0,3);
  return `<section class="governance-peers"><h3>同范围参照</h3><p class="subline">${esc(governanceScales[scale])}范围内当前已入综合榜 ${DATA.records.filter(p=>p.net?.governance_context?.scale_band===scale).length} 人。以下按综合分接近程度选取，名次沿用全池正式榜；结构复杂度分别保留。</p>${peers.map(p=>`<p><a href="#compare/${encodeURIComponent(r.ruler_id)}/${encodeURIComponent(p.ruler_id)}">与${esc(personLabel(p))}对照 →</a> <small>全池第${p.net.rank} · ${esc(p.net.governance_context.complexity_label)}</small></p>`).join('')}<button type="button" data-governance-peers="${esc(scale)}">查看全部同范围人物</button></section>`;
 }
-function performanceTable(rows){
- return `<p class="notice">综合分看整体水平，各分项独立评价。文明默认显示有符号净增量；展示值不能相加，排名沿用计分原分；未按治理规模与结构复杂度调整难度。${state.scale?'当前范围内按综合分排序，名次保留全池正式名次。':''}</p>${rankReadingGuide()}<div class="table-wrap"><table class="performance-table"><thead><tr><th>全池名次</th><th>人物</th><th>治理范围／结构</th><th>综合绩效</th><th>治国</th><th>军事边疆</th><th>构成与对照</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.net?r.net.rank:'—'}</td><td><button data-person="${esc(r.ruler_id)}">${esc(personLabel(r))}</button><small>${esc(r.polity)}</small></td><td>${r.net?governanceScope(r.net):'—'}</td><td>${r.net?performanceScore(r.net):esc(missingNetLabel(r))}${r.net?`<small>${rankRescoreLabel} · ${esc(rankIfRescored(r.net))}</small>`:''}</td><td>${performanceScore(r.net,'second')}</td><td>${performanceScore(r.net,'third')}</td><td>${r.net?`<details><summary>展开构成</summary>${governanceReading(r)}<p>奠基附加：${firstAddOnValue(r.net)}；文明调整：${signedAdjustment(r.net.fourth_item_adjustment)}</p><a href="#net/${encodeURIComponent(r.ruler_id)}/all">完整绩效依据 →</a></details>`:''}<button data-select="${esc(r.ruler_id)}" aria-pressed="${state.compare.includes(r.ruler_id)}">${state.compare.includes(r.ruler_id)?'已选':'加入对照'}</button></td></tr>`).join('')}</tbody></table></div>`;
+function rankedResults(rows,view){
+ function rankNote(person){
+  const net=person.net,projection=net.prudent_rank_projection;
+  const estimate=rankUncertaintyText(net);
+  if(!estimate)return '';
+  if(projection.best===projection.worst&&projection.best===net.rank){
+   const reviews=net.prudent_score_interval?.unquantified_reviews||[];
+   return `<details class="rank-range"><summary>还有史料疑点未计入排名</summary><p>目前能估算的部分，都排第 ${net.rank} 名。其余疑点对名次的影响暂时算不出来。</p>${reviews.map(issue=>`<p>${esc(issue.question)} ${esc(prudentIssueText(issue.basis))}</p>`).join('')}</details>`;
+  }
+  return `<small class="rank-range" title="${esc(rankRescoreExplanation)}">${rankRescoreLabel}：${esc(estimate)}</small>`;
+ }
+ const ranked=DATA.records.filter(person=>person.net).sort((a,b)=>a.net.rank-b.net.rank);
+ const neighbours=new Map(ranked.map((person,index)=>[person.ruler_id,ranked[index+1]||ranked[index-1]]));
+ function componentStandings(person){
+  const net=person.net;
+  return [['second','治国'],['third','军事'],['first','奠基'],['fourth','文明']].map(([key,label])=>{
+   if(key==='first')return `<div><a href="#net/${encodeURIComponent(person.ruler_id)}/first">奠基</a> ${performanceScore(net,key)}<small>${esc(net.public_scores?.first?.trial_rating?.outcome||'')}</small></div>`;
+   const value=meritTierPreview?componentPlace(net,key):'';
+   const text=value||performanceScore(net,key);
+   return `<div><a href="#net/${encodeURIComponent(person.ruler_id)}/${key}">${label}</a> ${text}</div>`;
+  }).join('');
+ }
+ function compareNeighbour(person){
+  const other=neighbours.get(person.ruler_id);
+  if(!other)return '';
+  return `<a class="rank-neighbour" href="#compare/${encodeURIComponent(person.ruler_id)}/${encodeURIComponent(other.ruler_id)}">对照第 ${other.net.rank} 名${esc(other.ruler_name)} →</a>`;
+ }
+ const scopeNote=state.scale?'<p class="subline">名次保留全池正式名次，相邻对照沿用全榜顺序。</p>':'';
+ if(view==='simple'){
+  return `${scopeNote}<div class="home-simple-list ranked-cards">${rows.map(person=>homeResultCard(person,{
+   comparison:compareNeighbour(person),note:rankNote(person)
+  })).join('')}</div>`;
+ }
+ return `${scopeNote}<div class="table-wrap rank-sheet"><table class="performance-table">
+ <thead><tr><th>名次</th><th>人物</th><th>综合绩效</th><th>${meritTierPreview?'分项位次':'分项表现'}</th><th>对照与依据</th></tr></thead>
+ <tbody>${rows.map(r=>`<tr><td>${r.net.rank}</td>
+ <td><button class="rank-person" data-person="${esc(r.ruler_id)}">${esc(personLabel(r))}</button><small>${esc(r.polity)}</small></td>
+ <td>${performanceScore(r.net)}<small class="rank-score-basis">${commonScoreNote(r.net)}</small>${rankNote(r)}</td>
+ <td class="rank-components">${componentStandings(r)}</td>
+ <td>${compareNeighbour(r)}<details><summary>分项与依据</summary>${governanceReading(r)}<p>奠基附加：${firstAddOnValue(r.net)}；文明调整：${signedAdjustment(r.net.fourth_item_adjustment)}</p><a href="#net/${encodeURIComponent(r.ruler_id)}/all">完整绩效依据 →</a><p><button data-select="${esc(r.ruler_id)}" aria-pressed="${state.compare.includes(r.ruler_id)}">${state.compare.includes(r.ruler_id)?'已选':'加入自选对照'}</button></p></details></td></tr>`).join('')}</tbody></table></div>`;
 }
 function profileSummaryAxes(r){
  const rated=DATA.capability_axes.filter(c=>profileLevelIndex(r.axes?.[c])!==null);
@@ -934,8 +999,12 @@ function profileSummaryName(r,c){
  return (shortNames[c]||DATA.axis_specs[c]?.name||c)+(scope?`（${scope}）`:'');
 }
 function availableReadingEntries(r){
- const entries=r.reading_entries||[];
- return entries.length?`<section class="available-readings"><h3>已有分项记录</h3><p class="subline">各分项独立阅读；有阅读记录不代表整项或总分已完成结算。</p><ul>${entries.map(e=>`<li><a href="${esc(e.href)}">${esc(e.label)} →</a></li>`).join('')}</ul></section>`:'';
+ const entries=r.partial_military?[{label:'军事与边疆',href:'#net/'+encodeURIComponent(r.ruler_id)+'/third'},...(r.reading_entries||[])]:[...(r.reading_entries||[])];
+ if(!r.net && r.fourth_c_collection_ref) entries.unshift({label:'文明与国家整合',href:'#net/'+encodeURIComponent(r.ruler_id)+'/fourth'});
+ const governance=r.partial_governance_summary?`<section class="partial-governance"><h3>治国表现</h3><p>${esc(r.partial_governance_summary)}</p></section>`:'';
+ const founder=r.partial_founder;
+ const founderReading=founder?`<section class="partial-founder"><h3>奠基与统一</h3>${founder.state==='NOT_APPLICABLE'?'不适用':`<p>${esc(founder.outcome)}</p><strong>净加分 ${founder.score>0?'+':''}${esc(founder.score)}</strong>`}</section>`:'';
+ return founderReading+governance+(entries.length?`<section class="available-readings"><h3>已有分项记录</h3><p class="subline">各分项独立阅读；有阅读记录不代表整项或总分已完成结算。</p><ul>${entries.map(e=>`<li><a href="${esc(e.href)}">${esc(e.label)} →</a></li>`).join('')}</ul></section>`:'');
 }
 // Homepage profile; all grades and geometry use the existing public projection.
 function homeProfileGraphic(r){
@@ -955,9 +1024,9 @@ function homeProfileGraphic(r){
  const table=`<span class="home-result-axis-table${hasStatus?' home-axis-with-status':''}">${codes.map(c=>`<span class="home-result-axis" title="${esc(accessible(c))}"><span>${esc(shortNames[c])}${marked(c)}</span><b${profileLevelIndex(r.axes[c])===null?' class="home-axis-status"':''}>${esc(grade(r.axes[c]))}</b></span>`).join('')}</span>`;
  return `${svg}${table}${notes?`<span class="home-result-axis-note">${notes}，点击查看</span>`:''}`;
 }
-function homeResultCard(r){
+function homeResultCard(r,ranking){
  const prudent=rankUncertaintyText(r.net);
- const netResult=r.net?`<b class="home-simple-score">${performanceScore(r.net)}</b><span class="home-net-rank">第 <strong>${r.net.rank}</strong> 名</span>${prudent?`<small class="home-formal-rank" title="${esc(rankRescoreExplanation)}">${rankRescoreLabel}，${esc(prudent)}</small>`:''}`:`<span class="home-result-unavailable">${esc(missingNetLabel(r))}</span>`;
+ const netResult=r.net?`<b class="home-simple-score">${performanceScore(r.net)}</b><span class="home-net-rank">第 <strong>${r.net.rank}</strong> 名</span>${prudent&&!ranking?`<small class="home-formal-rank" title="${esc(rankRescoreExplanation)}">${rankRescoreLabel}：${esc(prudent)}</small>`:''}`:`<span class="home-result-unavailable">${esc(missingNetLabel(r))}</span>`;
  const netTag=r.supplementary?'div':'button';
  const netAttrs=r.supplementary?'':` type="button" data-home-open="${r.ruler_id}" data-home-section="person-outcome" aria-label="查看${esc(personLabel(r))}的统治绩效"`;
  const profile=r.supplementary?`<div class="home-eval-card home-eval-static"><span class="home-simple-label">人物画像</span>${homeProfileGraphic(r)}</div>`:`<button type="button" class="home-eval-card home-eval-profile" data-home-open="${r.ruler_id}" data-home-section="person-capability" aria-label="查看${esc(personLabel(r))}的人物画像及范围限制"><span class="home-result-profile-heading"><span class="home-simple-label">人物画像</span><span class="home-result-style" title="权力运用与克制；S端表示更克制"><span>用权克制</span><b>${esc(grade(r.axes.C5))}</b></span></span>${homeProfileGraphic(r)}</button>`;
@@ -966,9 +1035,10 @@ function homeResultCard(r){
   <div class="home-identity-head"><button data-person="${r.ruler_id}">${esc(personLabel(r))}</button><button type="button" class="home-compare-toggle" data-select="${r.ruler_id}" aria-pressed="${state.compare.includes(r.ruler_id)}">${state.compare.includes(r.ruler_id)?'✓ 已选':'＋ 对照'}</button></div>
   <small class="home-result-period"><button type="button" class="inline-table-filter" data-home-polity="${esc(r.polity)}">${esc(r.polity)}</button><span>·</span><span>${esc(r.actual_power_window||'未列')}</span></small>
   ${r.reader_home_intro?`<p class="home-person-summary">${esc(r.reader_home_intro)}</p>`:''}
+  ${ranking?ranking.comparison:''}
   ${r.net?.governance_context?`<details class="home-result-background"><summary>治理背景与比较口径</summary>${governanceScope(r.net)}<small class="home-scope-note">范围与结构只作背景，不计分，也未用于调整规模难度。</small></details>`:''}
  </div>
- <div class="home-simple-cell home-simple-cell-net"><${netTag} class="home-eval-card ${r.supplementary?'home-eval-static':'home-eval-net'}"${netAttrs}><span class="home-simple-label">统治绩效</span><span class="home-result-net-result">${netResult}</span></${netTag}></div>
+ <div class="home-simple-cell home-simple-cell-net"><${netTag} class="home-eval-card ${r.supplementary?'home-eval-static':'home-eval-net'}"${netAttrs}><span class="home-simple-label">统治绩效</span><span class="home-result-net-result">${netResult}</span></${netTag}>${ranking?`<small class="card-score-note">${commonScoreNote(r.net)}</small>${ranking.note}`:''}</div>
  <div class="home-simple-cell home-simple-cell-profile">${profile}</div>
  <div class="home-simple-cell home-simple-cell-impact"><button type="button" class="home-eval-card home-eval-impact" data-home-open="${r.ruler_id}" data-home-section="person-impact" aria-label="查看${esc(personLabel(r))}的历史影响"><span class="home-simple-label">历史影响</span><span class="home-result-impact-result"><span class="home-result-impact-heading"><b class="impact-home-meaning">${esc(impactMeaning[r.impact.public_grade]||'未列')}</b><b class="impact-grade">${esc(r.impact.public_grade)}</b></span><span class="badge">${esc(r.impact.impact_nature)}</span><small>判断把握：${conf(r.impact.confidence)}</small></span></button></div>
  </article>`;
@@ -982,17 +1052,17 @@ function renderRows(){
  const extraSamples=query&&!supplementaryScope?matches.filter(r=>r.supplementary):[];
  const unranked=ranking&&query?scoped.filter(r=>!r.net):[];
  const rows=scoped.filter(r=>(!ranking||!!r.net)&&(!state.scale||r.net?.governance_context?.scale_band===state.scale));
- rows.sort((a,b)=>{if(state.sort==='net')return (b.net?.total_score??-Infinity)-(a.net?.total_score??-Infinity)||a.ruler_id.localeCompare(b.ruler_id);if(state.sort==='impact')return DATA.impact_grades.indexOf(a.impact.public_grade)-DATA.impact_grades.indexOf(b.impact.public_grade)||a.ruler_id.localeCompare(b.ruler_id);return (a.impact.reading_start_year??Infinity)-(b.impact.reading_start_year??Infinity)||a.ruler_id.localeCompare(b.ruler_id)});
+ rows.sort((a,b)=>{if(state.sort==='net')return a.net.rank-b.net.rank||a.ruler_id.localeCompare(b.ruler_id);if(state.sort==='impact')return DATA.impact_grades.indexOf(a.impact.public_grade)-DATA.impact_grades.indexOf(b.impact.public_grade)||a.ruler_id.localeCompare(b.ruler_id);return (a.impact.reading_start_year??Infinity)-(b.impact.reading_start_year??Infinity)||a.ruler_id.localeCompare(b.ruler_id)});
  const view=state.homeView==='full'?'full':'simple';
  const viewToggle=document.getElementById('toggle-home-view');
- if(viewToggle){viewToggle.textContent=view==='full'?(ranking?'绩效表格':'简洁视图'):'完整表格';viewToggle.setAttribute('aria-pressed',String(view==='full'));}
+ if(viewToggle){viewToggle.textContent=view==='full'?'人物卡片':(ranking?'分项位次表':'完整表格');viewToggle.setAttribute('aria-pressed',String(view==='full'));}
  const countLabel=ranking?`显示 ${rows.length} 位入榜人物`:extraSamples.length?`显示 ${rows.length} 位正式评价对象`:`显示 ${rows.length} 人`;
  document.getElementById('count').textContent=countLabel+(extraSamples.length?` · 另有 ${extraSamples.length} 个补充历史样本`:'');
- const simple=()=>`<div class="home-simple-list">${rows.map(homeResultCard).join('')}</div>`;
- const full=()=>`<div class="table-wrap"><table><thead><tr><th>人物 / 掌权背景</th><th>统治绩效 · 展示分</th><th>人物画像 · 八轴能力＋权力风格</th><th>历史影响 · 总等级</th><th>对照</th></tr></thead><tbody>${rows.map(r=>`<tr><td class="name"><button data-person="${r.ruler_id}">${esc(personLabel(r))}</button><small>${esc(r.polity)} · 掌权背景：${esc(r.actual_power_window||'未列')}</small>${r.net?governanceScope(r.net):''}</td><td>${r.net?`<span class="number">${performanceScore(r.net)}</span><small class="home-full-position">当前排名 第 ${r.net.rank} 名 / ${DATA.ranked_count}${!r.net.evidence_assessment&&rankUncertaintyText(r.net)?` · ${rankRescoreLabel}，${esc(rankUncertaintyText(r.net))}`:''}</small>${evidenceAssessment(r.net)}`:`<span class="muted">${esc(missingNetLabel(r))}</span>`}</td><td>${r.supplementary?'—':`<div class="overview-axes">${DATA.capability_axes.map(c=>`<span title="${esc(DATA.axis_specs[c].name)}">${esc(shortNames[c])} <b>${grade(r.axes[c])}</b></span>`).join('')}</div><div class="overview-style">${DATA.independent_axes.map(c=>`<span>${esc(DATA.axis_specs[c].name)} <b>${grade(r.axes[c])}</b>${c==='C5'?'<small class="c5-inline-hint">S端＝更克制</small>':''}</span>`).join('')}</div>`}</td><td><span class="impact-home-meaning">${esc(impactMeaning[r.impact.public_grade]||'未列')}</span><small>综合档位 ${esc(r.impact.public_grade)}</small> <span class="badge">${esc(r.impact.impact_nature)}</span><small>判断把握：${conf(r.impact.confidence)}</small></td><td><button data-select="${r.ruler_id}" aria-pressed="${state.compare.includes(r.ruler_id)}">${state.compare.includes(r.ruler_id)?'已选':'加入对照'}</button></td></tr>`).join('')}</tbody></table></div>`;
+ const simple=()=>`<div class="home-simple-list">${rows.map(person=>homeResultCard(person)).join('')}</div>`;
+ const full=()=>`<div class="table-wrap"><table><thead><tr><th>人物 / 掌权背景</th><th>统治绩效 · 展示分</th><th>人物画像 · 八轴能力＋权力风格</th><th>历史影响 · 总等级</th><th>对照</th></tr></thead><tbody>${rows.map(r=>`<tr><td class="name"><button data-person="${r.ruler_id}">${esc(personLabel(r))}</button><small>${esc(r.polity)} · 掌权背景：${esc(r.actual_power_window||'未列')}</small>${r.net?governanceScope(r.net):''}</td><td>${r.net?`<span class="number">${performanceScore(r.net)}</span><small class="home-full-position">当前排名 第 ${r.net.rank} 名 / ${DATA.ranked_count}${!r.net.evidence_assessment&&rankUncertaintyText(r.net)?` · ${rankRescoreLabel}：${esc(rankUncertaintyText(r.net))}`:''}</small>${evidenceAssessment(r.net)}`:`<span class="muted">${esc(missingNetLabel(r))}</span>`}</td><td>${r.supplementary?'—':`<div class="overview-axes">${DATA.capability_axes.map(c=>`<span title="${esc(DATA.axis_specs[c].name)}">${esc(shortNames[c])} <b>${grade(r.axes[c])}</b></span>`).join('')}</div><div class="overview-style">${DATA.independent_axes.map(c=>`<span>${esc(DATA.axis_specs[c].name)} <b>${grade(r.axes[c])}</b>${c==='C5'?'<small class="c5-inline-hint">S端＝更克制</small>':''}</span>`).join('')}</div>`}</td><td><span class="impact-home-meaning">${esc(impactMeaning[r.impact.public_grade]||'未列')}</span><small>综合档位 ${esc(r.impact.public_grade)}</small> <span class="badge">${esc(r.impact.impact_nature)}</span><small>判断把握：${conf(r.impact.confidence)}</small></td><td><button data-select="${r.ruler_id}" aria-pressed="${state.compare.includes(r.ruler_id)}">${state.compare.includes(r.ruler_id)?'已选':'加入对照'}</button></td></tr>`).join('')}</tbody></table></div>`;
  const unrankedResults=unranked.length?`<section class="panel" aria-label="尚未入榜的搜索结果"><h3>这些人物尚未进入绩效榜</h3><ul>${unranked.map(r=>`<li><button type="button" data-person="${esc(r.ruler_id)}">${esc(personLabel(r))}</button> ${esc(missingNetLabel(r))}</li>`).join('')}</ul></section>`:'';
  const sampleResults=extraSamples.length?`<section class="panel" aria-labelledby="supplementary-results-title"><h3 id="supplementary-results-title">匹配的补充历史样本</h3><p class="subline">这些人物仅评价历史影响。</p><ul>${extraSamples.map(r=>`<li><a href="#person/${encodeURIComponent(r.ruler_id)}">${esc(personLabel(r))}</a> · ${esc(r.polity)}</li>`).join('')}</ul></section>`:'';
- const results=rows.length?(view==='full'?full():ranking?performanceTable(rows):simple()):'';
+ const results=rows.length?(ranking?rankedResults(rows,view):view==='full'?full():simple()):'';
  document.getElementById('rows').innerHTML=(results+unrankedResults+sampleResults)||'<div class="empty">没有匹配人物。试试其他姓名、朝代或档位。</div>';
  document.getElementById('selection').textContent=state.compare.length?`已选：${state.compare.map(id=>personLabel(byId.get(id))).join('、')}。点击“并列对照”查看；再次点击可取消。`:'';
 }
@@ -1073,13 +1143,13 @@ function evidenceAssessment(n, expanded=false, {showProjection=true}={}){
  const prudentCaption=prudent?`审慎原分 ${number(prudent.lower)}—${number(prudent.upper)}${partial}`:'';
  const prudentLine=prudent?`<small class="evidence-assessment">${prudentCaption}</small>`:'';
  const projection=n?.prudent_rank_projection;
- const projectionLine=projection&&showProjection?`<small class="evidence-assessment">${rankRescoreLabel}，${esc(rankIfRescored(n))}</small>`:'';
+ const projectionLine=projection&&showProjection?`<small class="evidence-assessment">${rankRescoreLabel}：${esc(rankIfRescored(n))}</small>`:'';
  if(!expanded)return `${prudentLine}${projectionLine}<small class="evidence-assessment">${labels}</small>`;
  const ranges=a.verified_score_range?`<p>已验证情景计分原分范围：${a.verified_score_range.map(number).join('—')}；名次范围：${a.verified_rank_range.join('—')}。</p>`:'';
  const intervalBasis=rankBasisDetail(prudent?.basis,'shared_interval_basis');
  const assessmentBasis=rankBasisDetail(a.public_basis,'shared_assessment_basis');
  const prudentDetails=prudent?`<p>${prudentCaption}。</p>${intervalBasis}${prudent.cost_review?`<h4>军事成本的审慎边界</h4><p>当前判断：${esc(prudentCostText(prudent.cost_review.current_grade))}；现有史料允许的审慎上端：${esc(prudentCostText(prudent.cost_review.candidate_max_grade))}。</p><p>${esc(prudentCostReviewText(prudent.cost_review.review_gate))}</p><p>当前判断依据：${esc(prudentCostReviewText(prudent.cost_review.current_cost_basis))}</p>`:""}`:"";
- const projectionDetails=projection&&showProjection?`<p>${rankRescoreLabel}，${esc(rankIfRescored(n))}。</p>`:"";
+ const projectionDetails=projection&&showProjection?`<p>${rankRescoreLabel}：${esc(rankIfRescored(n))}。</p>`:"";
  const prudentAxes=(prudent?.axis_reviews||[]).map(x=>{const endpoints=(x.allowed_endpoints||[]).map(prudentEndpointText).join("、");return `<h4>${esc(prudentAxisName(x.axis))}的审慎边界</h4><p>当前判断：${esc(prudentStateText(x.current_grade))}；低谷：${esc(prudentLossText(x.current_loss_grade))}。</p>${endpoints?`<p>现有史料允许的审慎判断：${esc(endpoints)}。</p>`:""}<p>${esc(prudentAxisReviewText(x.endpoint_rule))}</p><p>为什么保留这个范围：${esc(prudentAxisReviewText(x.review_gate))}</p>`;}).join("");
  const prudentLinks=(prudent?.linked_reviews||[]).map(x=>`<h4>${esc(x.question)}</h4><p>如果这一争议采用仍被证据允许的另一种判断，对计分原分的条件影响为 ${x.conditional_delta_range.map(number).join("—")} 分。${esc(prudentIssueText(x.basis))}</p>`).join("");
  const issueEntries=[...(a.public_issues||[]),...(prudent?.unquantified_reviews||[])];
@@ -1088,8 +1158,8 @@ function evidenceAssessment(n, expanded=false, {showProjection=true}={}){
  const alternatives=(a.supported_alternatives||[]).map(x=>`<h4>${esc(x.question)}</h4><p>此解释下：原分${number(x.total_score)}（原分差 ${x.delta>=0?'+':''}${number(x.delta)}），第${x.rank}名。</p><p>${esc(x.public_basis)}</p><p>限制：${esc(x.public_limitations)}</p>`).join('');
  return `<details class="evidence-assessment"><summary>${labels}</summary>${scopeDetail}${prudentDetails}${projectionDetails}${prudentAxes}${prudentLinks}${assessmentBasis}${ranges}${alternatives}${issues}${prudent||projection||ranges?'<p><a href="#guide">审慎区间与名次怎样读 ↗</a></p>':''}</details>`;
 }
-const rankRescoreLabel=DATA.rank_reading?.guide?.projection?.label||'仅重算本人的名次';
-const rankRescoreExplanation='其他人沿用正式分数。';
+const rankRescoreLabel=DATA.rank_reading?.guide?.projection?.label||'按不同史料解释估算的名次';
+const rankRescoreExplanation=DATA.rank_reading?.guide?.projection?.text||'只调整这位人物的得分，其他人仍按当前得分参排。';
 function rankBasisDetail(value, field){
  return value&&!DATA.rank_reading?.[field]?.includes(value)?`<p>${esc(prudentGeneralText(value))}</p>`:'';
 }
@@ -1102,7 +1172,7 @@ function rankIfRescored(n){
  if(!p)return '暂无测算';
  const rank=p.best===p.worst?`第 ${p.best} 名`:`第 ${p.best}—${p.worst} 名`;
  const label=p.best===n.rank&&p.worst===n.rank?'仍为':'';
- const coverage=p.coverage_status==='QUANTIFIED_PART_ONLY'?'（仅覆盖可量化的部分）':'';
+ const coverage=p.coverage_status==='QUANTIFIED_PART_ONLY'?'（还有史料疑点，暂时算不出对名次的影响）':'';
  return `${label}${rank}${coverage}`;
 }
 function rankUncertaintyText(n){
@@ -1118,12 +1188,12 @@ function governanceContextText(n){
 function netPositionSummary(n){
  const prudent=rankUncertaintyText(n);
  const lead=`当前排名 第 ${n.rank} 名`;
- const formal=prudent?`<span class="net-formal-position" title="${esc(rankRescoreExplanation)}">${rankRescoreLabel}，${esc(prudent)}</span>`:'';
+ const formal=prudent?`<span class="net-formal-position" title="${esc(rankRescoreExplanation)}">${rankRescoreLabel}：${esc(prudent)}</span>`:'';
  return `<div class="net-position-summary"><strong>${lead}</strong>${formal}${governanceScope(n)}</div>`;
 }
 function netPanel(r){
  const n=r.net;
- return `<section id="person-outcome" class="panel net"><div class="eyebrow">01 / 统治结果</div><h2>统治绩效</h2><p class="subline">综合表现 · 展示分</p>${n?`<div class="big" data-reading-note-anchor>${performanceScore(n)}</div>${netPositionSummary(n)}<p class="overview-score-note">${meritTierPreview?'分项独立评价；文明为有符号净增量，不能与展示分相加。':'原方案各分项分别换算，不能直接相加。'}</p>${`<div class="component"><span>治国成效</span><b>${performanceScore(n,'second')}</b></div><div class="component"><span>军事与边疆</span><b>${performanceScore(n,'third')}</b></div>`}${firstAddOnComponent(n)}${`<div class="component"><span>文明与国家整合</span><b>${performanceScore(n,'fourth')}</b></div>`}<details class="overview-governance-details"><summary>展开治下状态与原分构成</summary>${governanceReading(r,false)}</details>${performanceScaleHelp(n)}<details><summary>计分原分与权重敏感性</summary>${evidenceAssessment(n,true,{showProjection:!rankUncertaintyText(n)})}<p>第一项${n.first_item_status==='APPLICABLE'?(firstRawScore(n)===0?'适用，但第一项结算分为0，附加分为0；这与“不适用”不同':firstRawScore(n)==null?`适用，但第一项结算分未列；当前附加分为 ${number(n.first_item_add_on)}`:`第一项结算分为 ${number(firstRawScore(n))}，按公式折算为附加分 ${number(n.first_item_add_on)}；第一项结算分不再重复相加`):n.first_item_status==='NOT_APPLICABLE'?'不适用，附加分按0计入总分':'正式适用状态未发布，因此不作适用性推断'}。</p>${weightScenarioReading(n)}</details>`:`<div class="big">—</div><p data-reading-note-anchor>${esc(missingNetStatus(r))}</p>${availableReadingEntries(r)}`}<p class="sources">${n?`<a href="#net/${encodeURIComponent(r.ruler_id)}/all">统治绩效详情 →</a>`:''}</p></section>`;
+ return `<section id="person-outcome" class="panel net"><div class="eyebrow">01 / 统治结果</div><h2>统治绩效</h2><p class="subline">综合表现 · 展示分</p>${n?`<div class="big" data-reading-note-anchor>${performanceScore(n)}</div>${netPositionSummary(n)}<p class="overview-score-note">${meritTierPreview?(commonScoreNote(n)||'分项独立评价；文明为有符号净增量，不能与展示分相加。'):'奠基显示计入综合原分的净加分，其他分项显示各自的换算分。'}</p>${`<div class="component"><span>治国成效</span><b>${performanceScore(n,'second')}</b></div><div class="component"><span>军事与边疆</span><b>${performanceScore(n,'third')}</b></div>`}${firstAddOnComponent(n)}${`<div class="component"><span>文明与国家整合</span><b>${performanceScore(n,'fourth')}</b></div>`}<details class="overview-governance-details"><summary>展开治下状态与原分构成</summary>${governanceReading(r,false)}</details>${performanceScaleHelp(n)}<details><summary>计分原分与权重敏感性</summary>${evidenceAssessment(n,true,{showProjection:!rankUncertaintyText(n)})}<p>第一项${n.first_item_status==='APPLICABLE'?(firstRawScore(n)===0?'适用，但第一项结算分为0，附加分为0；这与“不适用”不同':firstRawScore(n)==null?`适用，但第一项结算分未列；当前附加分为 ${number(n.first_item_add_on)}`:`第一项结算分为 ${number(firstRawScore(n))}，按公式折算为附加分 ${number(n.first_item_add_on)}；第一项结算分不再重复相加`):n.first_item_status==='NOT_APPLICABLE'?'不适用，附加分按0计入总分':'正式适用状态未发布，因此不作适用性推断'}。</p>${weightScenarioReading(n)}</details>`:`<div class="big">—</div><p data-reading-note-anchor>${esc(missingNetStatus(r))}</p>${availableReadingEntries(r)}`}<p class="sources">${n?`<a href="#net/${encodeURIComponent(r.ruler_id)}/all">统治绩效详情 →</a>`:''}</p></section>`;
 }
 
 function impactPanel(r,overview=false){const h=r.impact;const html=`<section id="person-impact" class="panel impact"><div class="eyebrow">${r.supplementary?'历史后效':'03 / 历史后效'}</div><h2>历史影响量级</h2><p class="subline">路径改变的规模、深度与归责</p><div class="impact-overview-result" data-reading-note-anchor><div class="impact-public-meaning">${esc(impactMeaning[h.public_grade]||'未列')}</div><p class="subline">综合档位 ${esc(h.public_grade)}</p><span class="badge">${esc(h.impact_nature)}</span> <span class="subline">判断把握：${conf(h.confidence)}</span></div>${overview?'':impactScaleNote()}<div class="dimensions">${Object.entries(dimNames).map(([k,n])=>`<div class="impact-dimension-card"><a href="#history-dimension-${k}" data-section="history-dimension-${k}" aria-label="查看${esc(n)}依据"><span>${esc(n)}</span>${impactDimensionGrade(k,h.dimensions[k]?.grade)}</a></div>`).join('')}</div>${gradeHelp('impact')}<p class="sources"><a href="#history-evidence" data-section="history-evidence">查看历史影响详情 ↓</a></p></section>`;return overview?personDetailLinks(html,r,'impact'):html;}
@@ -1703,7 +1773,7 @@ function focusPersonDetail(view){
   try{id=decodeURIComponent(parts[2])}catch{}
  }
  const profile=view==='profile';
- const allowed=profile?DATA.axis_order:['history-evidence','history-judgment-boundary',...Object.keys(dimNames).map(key=>'history-dimension-'+key)];
+ const allowed=profile?DATA.axis_order:['history-evidence','history-total-basis','history-judgment-boundary',...Object.keys(dimNames).map(key=>'history-dimension-'+key)];
  const sourceId=narrativeSourceId(view,id);
  const target=sourceId?document.getElementById(sourceId):allowed.includes(id)?document.getElementById(profile?'reason-'+id:id):null;
  if(!target){
@@ -1734,7 +1804,7 @@ function profilePage(r){
 function impactPage(r){
  nav('');
  if(!r){screen.innerHTML='<p>未找到该人物。</p><button data-home>返回人物总览</button>';return}
- screen.innerHTML=`${personSubpageHead(r,'历史影响','impact')}<div class="single-system-page"><section id="person-impact" class="panel impact impact-detail-intro"><h2>历史影响量级</h2><div class="impact-detail-result" data-reading-note-anchor><div class="impact-public-meaning">${esc(impactMeaning[r.impact.public_grade]||'未列')}</div><div><p class="subline">综合档位 ${esc(r.impact.public_grade)}</p><span class="badge">${esc(r.impact.impact_nature)}</span> <span class="subline">判断把握：${conf(r.impact.confidence)}</span></div></div><div class="dimensions impact-detail-dimensions">${Object.entries(dimNames).map(([key,label])=>`<div class="impact-dimension-card"><a href="#person/${encodeURIComponent(r.ruler_id)}/impact/history-dimension-${key}"><span>${esc(label)}</span>${impactDimensionGrade(key,r.impact.dimensions?.[key]?.grade)}</a></div>`).join("")}</div>${gradeHelp('impact')}</section>${personNarrative(r,"impact")}<section id="history-evidence" class="panel evidence reading-wide single-system-evidence">${narrativeEvidence(r,"impact",historySections(r,'',false,true))}</section></div>`;
+ screen.innerHTML=`${personSubpageHead(r,'历史影响','impact')}<div class="single-system-page"><section id="person-impact" class="panel impact impact-detail-intro"><h2>历史影响量级</h2><div class="impact-detail-result" data-reading-note-anchor><div class="impact-public-meaning">${esc(impactMeaning[r.impact.public_grade]||'未列')}</div><div><p class="subline">综合档位 ${esc(r.impact.public_grade)}</p><span class="badge">${esc(r.impact.impact_nature)}</span> <span class="subline">判断把握：${conf(r.impact.confidence)}</span></div></div>${r.impact.impact_nature_basis?`<p class="impact-nature-basis">${esc(impactPublicText(r.impact.impact_nature_basis))}</p>${r.impact.impact_nature_source_ref_indices?.length?impactSourceList(r,r.impact.impact_nature_source_ref_indices,"核对性质判词所用的施政记录"):''}`:''}<div class="dimensions impact-detail-dimensions">${Object.entries(dimNames).map(([key,label])=>`<div class="impact-dimension-card"><a href="#person/${encodeURIComponent(r.ruler_id)}/impact/history-dimension-${key}"><span>${esc(label)}</span>${impactDimensionGrade(key,r.impact.dimensions?.[key]?.grade)}</a></div>`).join("")}</div>${gradeHelp('impact')}</section>${personNarrative(r,"impact")}<section id="history-evidence" class="panel evidence reading-wide single-system-evidence">${narrativeEvidence(r,"impact",historySections(r,'',false,true,true))}</section></div>`;
  focusPersonDetail('impact');
 }
 function person(r){
@@ -1780,7 +1850,13 @@ function majorCardReading(record, major) {
 }
 
 function compareMajorReading(record, major) {
- if(!record.net)return esc(missingNetLabel(record));
+ if(!record.net){
+  if(major==='first'&&record.partial_founder){
+   const f=record.partial_founder;
+   return f.state==='NOT_APPLICABLE'?'不适用':`<p>${esc(f.outcome)}</p><strong>净加分 ${f.score>0?'+':''}${esc(f.score)}</strong>`;
+  }
+  return esc(missingNetLabel(record));
+ }
  const reading=majorCardReading(record,major);
  const paragraphs=reading.paragraphs.map(text=>`<p>${esc(text)}</p>`).join('');
  const state=record.net.public_scores?.[major]?.state;
@@ -1790,6 +1866,25 @@ function compareMajorReading(record, major) {
  return `<div class="compare-major-score">${performanceScore(record.net,major)}</div>${body?`<div class="compare-major-reading">${body}</div>`:''}<a class="compare-major-link" href="#net/${encodeURIComponent(record.ruler_id)}/${major}">${esc(reading.linkLabel)} →</a>`;
 }
 
+function rankGap(a,b){
+ if(!a.net||!b.net)return '';
+ const [leader,other]=a.net.rank<=b.net.rank?[a,b]:[b,a];
+ const name=esc(leader.ruler_name),peer=esc(other.ruler_name);
+ const components=[
+  ['治国成效','second_item_score','second'],['军事与边疆','third_item_score','third'],
+  ['政权奠基附加','first_item_add_on','first'],['文明与国家整合','fourth_item_adjustment','fourth']
+ ];
+ const cents=(person,key)=>Math.round(person.net[key]*100);
+ const difference=key=>cents(leader,key)-cents(other,key);
+ const points=value=>(value/100).toFixed(2);
+ const gap=difference('total_score');
+ const contributions=components.map(([label,key,route])=>({label,key,route,delta:difference(key)})).sort((x,y)=>y.delta-x.delta);
+ const plus=contributions[0],minus=contributions[contributions.length-1];
+ const lead=plus.delta>0?`最大优势来自${plus.label}，多得 ${points(plus.delta)} 分。`:'';
+ const offset=minus.delta<0?`${peer}在${minus.label}上扳回 ${points(-minus.delta)} 分。`:'';
+ const evidence=(person,route)=>`<a href="#net/${encodeURIComponent(person.ruler_id)}/${route}">${esc(person.ruler_name)}依据</a>`;
+ return `<section class="panel rank-gap"><h2>${gap===0?`${name}与${peer}的综合原分相同`:`${name}领先${peer}的 ${points(gap)} 分从哪里来？`}</h2><p>全榜第 ${leader.net.rank} 名与第 ${other.net.rank} 名，综合原分分别为 ${points(cents(leader,'total_score'))} 和 ${points(cents(other,'total_score'))}。${lead}${offset}</p><details><summary>查看四项分差与裁决依据</summary><p>以下按${name}减${peer}计算，奠基贡献采用折算后实际计入总分的附加分。</p><ul>${contributions.map(({label,route,delta})=>`<li><strong>${label} ${delta>0?'+':''}${points(delta)}</strong> · ${evidence(leader,route)} / ${evidence(other,route)}</li>`).join('')}</ul></details></section>`;
+}
 function compare(){
  nav('compare');if(state.compare.length<2){comparePicker();return}
  const [a,b]=state.compare.map(id=>byId.get(id));history.replaceState(null,'','#compare/'+state.compare.map(encodeURIComponent).join('/'));
@@ -1813,7 +1908,7 @@ function compare(){
  const axisRow=c=>{const stateLabel=r=>r.supplementary?'不在人物画像正式评价范围':grade(r.axes[c]);const same=stateLabel(a)===stateLabel(b);return `<tr data-compare-equal="${same}"><td>${esc(DATA.axis_specs[c].name)}${c==='C5'?'<small class="c5-inline-hint">S端＝更克制</small>':''}</td>${[a,b].map((r,i)=>personCell(r,r.supplementary?'<span class="muted">不在人物画像正式评价范围</span>':r.axes[c]?axisEvidence(r,c,'-compare-'+i):'未覆盖')).join('')}</tr>`};
  const section=(label,id='')=>`<tr class="comparison-section"${id?` id="compare-section-${id}"`:''}><th colspan="3">${label}</th></tr>`;
  const contents=[['net','统治绩效'],['profile','人物画像'],['impact','历史影响']];
- screen.innerHTML=`<h1>人物对照</h1><div class="compare-select">${[a,b].map((r,i)=>`<button data-replace-compare="${i}">${esc(personLabel(r))} · 更换</button>`).join('<span>与</span>')}<button data-swap-compare>交换左右</button></div><label class="difference-toggle"><input type="checkbox" id="differences" ${state.differences?'checked':''}>突出分数与档位差异</label>${governanceCompareWarning}${performanceScaleHelp()}${rankReadingGuide()}<nav class="compare-contents" aria-label="对照目录">${contents.map(([id,label])=>`<button type="button" data-compare-section="${id}">${label}</button>`).join("")}</nav><div class="table-wrap comparison-scroll"><table class="comparison"><thead><tr><th>阅读问题</th><th>${esc(personLabel(a))}</th><th>${esc(personLabel(b))}</th></tr></thead><tbody>${row('掌权时期',r=>esc(r.actual_power_window||'未列'),false)}${section('统治绩效','net')}${row('治理范围与结构',r=>r.net?governanceScope(r.net):'—',false)}${row('统治绩效 · 展示分',r=>r.net?`<b>${performanceScore(r.net)}</b>`:esc(missingNetLabel(r)))}${row(rankRescoreLabel,r=>r.net?esc(rankIfRescored(r.net)):'—',false)}${row('按当前评分排名',r=>r.net?`第 ${r.net.rank} 名`:'—',false)}${row('史料与权重说明',r=>{if(!r.net)return '—';return `<details><summary>展开说明</summary>${evidenceAssessment(r.net,true,{showProjection:false})}${weightScenarioReading(r.net)}</details>`},false)}${majorRow('治国成效','second')}${majorRow('军事与边疆','third')}${majorRow('政权奠基与统一','first')}${majorRow('文明与国家整合','fourth')}${row('治下状态、恢复与治理机制',r=>r.net?`<details><summary>展开治理状态</summary>${governanceReading(r,false)}</details>`:'—',false)}${row('计分原分构成',r=>r.net?`<details><summary>展开分项</summary>${netGroups(r)}</details>`:esc(missingNetLabel(r)),false)}${section('人物画像 · 八轴能力','profile')}${DATA.capability_axes.map(axisRow).join('')}${section('人物画像 · 权力运用风格')}${DATA.independent_axes.map(axisRow).join('')}${section('历史影响','impact')}${row('历史影响量级',r=>`<b class="impact-home-meaning">${esc(impactMeaning[r.impact.public_grade]||'未列')}<small>综合档位 ${esc(r.impact.public_grade)}</small></b>`)}${row('影响性质',r=>esc(r.impact.impact_nature),false)}${section('历史影响 · 四个方面')}${Object.entries(dimNames).map(([k,n])=>row(n,r=>impactDimensionGrade(k,r.impact.dimensions[k]?.grade))).join('')}${row('判断把握',r=>conf(r.impact.confidence),false)}${row('主链与归责依据',(r,i)=>`<details><summary>展开历史影响详情</summary>${historySections(r,`-compare-${i}`,true)}</details>`,false)}${row('继续阅读',r=>`<button data-person="${r.ruler_id}">查看${esc(personLabel(r))} →</button>`,false)}</tbody></table></div>${gradeHelp('profile')}${gradeHelp('impact')}`;
+ screen.innerHTML=`<h1>人物对照</h1><div class="compare-select">${[a,b].map((r,i)=>`<button data-replace-compare="${i}">${esc(personLabel(r))} · 更换</button>`).join('<span>与</span>')}<button data-swap-compare>交换左右</button></div>${rankGap(a,b)}<label class="difference-toggle"><input type="checkbox" id="differences" ${state.differences?'checked':''}>突出分数与档位差异</label>${governanceCompareWarning}${performanceScaleHelp()}${rankReadingGuide()}<nav class="compare-contents" aria-label="对照目录">${contents.map(([id,label])=>`<button type="button" data-compare-section="${id}">${label}</button>`).join("")}</nav><div class="table-wrap comparison-scroll"><table class="comparison"><thead><tr><th>阅读问题</th><th>${esc(personLabel(a))}</th><th>${esc(personLabel(b))}</th></tr></thead><tbody>${row('掌权时期',r=>esc(r.actual_power_window||'未列'),false)}${section('统治绩效','net')}${row('治理范围与结构',r=>r.net?governanceScope(r.net):'—',false)}${row('统治绩效 · 展示分',r=>r.net?`<b>${performanceScore(r.net)}</b>`:esc(missingNetLabel(r)))}${row(rankRescoreLabel,r=>r.net?esc(rankIfRescored(r.net)):'—',false)}${row('按当前评分排名',r=>r.net?`第 ${r.net.rank} 名`:'—',false)}${row('史料与权重说明',r=>{if(!r.net)return '—';return `<details><summary>展开说明</summary>${evidenceAssessment(r.net,true,{showProjection:false})}${weightScenarioReading(r.net)}</details>`},false)}${majorRow('治国成效','second')}${majorRow('军事与边疆','third')}${majorRow('政权奠基与统一','first')}${majorRow('文明与国家整合','fourth')}${row('治下状态、恢复与治理机制',r=>r.net?`<details><summary>展开治理状态</summary>${governanceReading(r,false)}</details>`:'—',false)}${row('计分原分构成',r=>r.net?`<details><summary>展开分项</summary>${netGroups(r)}</details>`:esc(missingNetLabel(r)),false)}${section('人物画像 · 八轴能力','profile')}${DATA.capability_axes.map(axisRow).join('')}${section('人物画像 · 权力运用风格')}${DATA.independent_axes.map(axisRow).join('')}${section('历史影响','impact')}${row('历史影响量级',r=>`<b class="impact-home-meaning">${esc(impactMeaning[r.impact.public_grade]||'未列')}<small>综合档位 ${esc(r.impact.public_grade)}</small></b>`)}${row('影响性质',r=>esc(r.impact.impact_nature),false)}${section('历史影响 · 四个方面')}${Object.entries(dimNames).map(([k,n])=>row(n,r=>impactDimensionGrade(k,r.impact.dimensions[k]?.grade))).join('')}${row('判断把握',r=>conf(r.impact.confidence),false)}${row('主链与归责依据',(r,i)=>`<details><summary>展开历史影响详情</summary>${historySections(r,`-compare-${i}`,true)}</details>`,false)}${row('继续阅读',r=>`<button data-person="${r.ruler_id}">查看${esc(personLabel(r))} →</button>`,false)}</tbody></table></div>${gradeHelp('profile')}${gradeHelp('impact')}`;
  for(const button of screen.querySelectorAll('[data-compare-section]')){
   button.onclick=()=>document.getElementById('compare-section-'+button.dataset.compareSection)?.scrollIntoView({block:'start'});
  }
@@ -1848,13 +1943,7 @@ function guide(){
  ${rankReadingGuide()}${performanceScaleHelp()}
  <p><button type="button" data-home>浏览人物 →</button></p>`;
 }
-document.getElementById('home-nav').onclick=()=>{
- if(state.sort==='net'){
-  state.sort='time';
-  if(location.hash==='#overview'){renderRows();return}
- }
- go('#overview');
-};document.getElementById('compare-nav').onclick=()=>go('#compare');document.getElementById('guide-nav').onclick=()=>go('#guide');
+document.getElementById('home-nav').onclick=()=>go('#overview');document.getElementById('compare-nav').onclick=()=>go('#compare');document.getElementById('guide-nav').onclick=()=>go('#guide');
 screen.addEventListener('click',e=>{const section=e.target.closest('[data-section]');if(section){e.preventDefault();const target=document.getElementById(section.dataset.section);for(let node=target;node;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;target?.scrollIntoView({behavior:'smooth',block:'start'});return}const chain=e.target.closest('[data-chain]');if(chain){e.preventDefault();const target=document.getElementById('chain-'+chain.dataset.chain);if(target){target.open=true;target.scrollIntoView({behavior:'smooth',block:'start'});}return}const reason=e.target.closest('[data-reason]');if(reason){e.preventDefault();const target=document.getElementById('reason-'+reason.dataset.reason);if(target){target.open=true;target.scrollIntoView({behavior:'smooth',block:'start'});}return}const b=e.target.closest('button');if(!b)return;if(b.hasAttribute('data-governance-peers')){Object.assign(state,{scale:b.dataset.governancePeers,q:'',polity:'',grade:'',scope:'main',sort:'net'});go('#overview');return}if(b.hasAttribute('data-pick-compare')){
  const id=b.dataset.pickCompare;
  if(state.compare.includes(id))return;

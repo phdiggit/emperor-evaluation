@@ -61,11 +61,6 @@
     if(!parts.length)return"先看三块构成，再展开到各项依据。";
     return`三块分项分别为：${parts.map(([label,score,max])=>`${label} ${fmt(score)} / ${max}`).join("；")}。具体判断依据见下方展开内容。`;
   }
-  function personConclusion(t,record){
-    const readerSummary=String(record?.net?.reader_governance_summary||"").trim();
-    return readerSummary||componentFallbackSummary(t);
-  }
-
   function ensureStyles(){
     if(document.getElementById("second-item-reading-style"))return;
     const style=document.createElement("style");style.id="second-item-reading-style";
@@ -88,12 +83,10 @@
 
   function ensureSecondSummary(record,t){
     if(!location.hash.match(/^#net\/[^/?#]+\/second(?:\/|$)/))return;const body=document.getElementById("net-major-body"),container=body?.querySelector(':scope > .narrative-evidence')||body;if(!container||[t.methodScore,t.resultScore,t.handoffScore,t.totalScore].some(v=>v==null))return;
-    const takeaway=personConclusion(t,record);let summary=container.querySelector(":scope > .second-item-reader-summary");if(!summary){summary=document.createElement("section");summary.className="second-item-reader-summary";container.insertBefore(summary,container.querySelector(':scope > summary')?.nextSibling||container.firstChild);}
-    const key=[t.methodScore,t.resultScore,t.handoffScore,t.totalScore,t.c4,takeaway].join("|");
-    if(summary.dataset.secondRenderKey!==key){summary.innerHTML=`<h2>治国结论与分项评价</h2><p class="second-item-person-conclusion">${safeText(takeaway)}</p><div class="second-item-total-grid">${groupJudgments(t).map(([title,judgment])=>`<div><strong>${safeText(title)}</strong><p>${safeText(judgment)}</p></div>`).join("")}</div><p class="subline">民生三项展示主要状态，低谷另作修正；恢复与额外代价单列净调整。</p><details class="second-item-formula"><summary>等级与计分原分怎样读？</summary><p>各子项按 E、D、C、B、A、S 从低到高表示。下列计算使用计分原分；各组的小计说明保留具体折算与上限。</p><p>制度与行政 ${fmt(t.methodScore)} / 165；民生与社会 ${fmt(t.resultScore)} / 202；政权交接 ${fmt(t.handoffScore)} / 20。</p><div class="second-item-equation">${fmt(t.methodScore)} + ${fmt(t.resultScore)} + ${fmt(t.handoffScore)} = <strong>治国成效 ${fmt(t.totalScore)} / 387</strong></div><p class="subline">这些是不同权重的计分块，不直接等同于好坏档位。本项量表理论范围为 -27.5～387。0不是及格线、历史平均或“中性线”。小数位来自统一计分公式，不表示历史判断本身具有同等测量精度。</p></details>`;summary.dataset.secondRenderKey=key;}
-    const page=document.querySelector(".net-detail-page"),intro=page?.querySelector(":scope > .panel");
-    if(intro&&record.reader_narratives?.second){intro.querySelectorAll(':scope > p').forEach(node=>node.hidden=true);return;}
-    if(intro){const main=Array.from(intro.querySelectorAll(":scope > p")).find(p=>!p.classList.contains("subline")),score=intro.querySelector(":scope > p.subline");setNodeText(main,"从制度运转、百姓处境和政权交接读治国表现；军事、边疆与统一功业另行评价。");if(score)score.hidden=true;}
+    const fallback=record.net.reader_governance_summary ? "" : componentFallbackSummary(t);let summary=container.querySelector(":scope > .second-item-reader-summary");if(!summary){summary=document.createElement("section");summary.className="second-item-reader-summary";container.insertBefore(summary,container.querySelector(':scope > summary')?.nextSibling||container.firstChild);}
+    const key=[t.methodScore,t.resultScore,t.handoffScore,t.totalScore,t.c4,fallback].join("|");
+    if(summary.dataset.secondRenderKey!==key){summary.innerHTML=`<h2>治国分项评价</h2>${fallback ? `<p>${safeText(fallback)}</p>` : ""}<div class="second-item-total-grid">${groupJudgments(t).map(([title,judgment])=>`<div><strong>${safeText(title)}</strong><p>${safeText(judgment)}</p></div>`).join("")}</div><p class="subline">民生三项展示主要状态，低谷另作修正；恢复与额外代价单列净调整。</p><details class="second-item-formula"><summary>等级与计分原分怎样读？</summary><p>各子项按 E、D、C、B、A、S 从低到高表示。下列计算使用计分原分；各组的小计说明保留具体折算与上限。</p><p>制度与行政 ${fmt(t.methodScore)} / 165；民生与社会 ${fmt(t.resultScore)} / 202；政权交接 ${fmt(t.handoffScore)} / 20。</p><div class="second-item-equation">${fmt(t.methodScore)} + ${fmt(t.resultScore)} + ${fmt(t.handoffScore)} = <strong>治国成效 ${fmt(t.totalScore)} / 387</strong></div><p class="subline">这些是不同权重的计分块，不直接等同于好坏档位。本项量表理论范围为 -27.5～387。0不是及格线、历史平均或“中性线”。小数位来自统一计分公式，不表示历史判断本身具有同等测量精度。</p></details>`;summary.dataset.secondRenderKey=key;}
+
   }
 
   function ensureMethodGroup(t){

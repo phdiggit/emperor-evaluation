@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from emperor_v4.reader_scores import SCALES, BANDS, MERIT_TRIAL_BANDS, MERIT_BOUNDARY_DISTANCE, COMPONENT_SCALES, COMPONENT_BANDS, FOUNDER_BANDS, convert, rating, project, metadata, merit_trial, merit_levels, component_rating, signed_increment, _convert
+from emperor_v4.reader_scores import SCALES, BANDS, MERIT_TRIAL_BANDS, MERIT_BOUNDARY_DISTANCE, COMPONENT_SCALES, COMPONENT_BANDS, convert, rating, project, metadata, merit_trial, merit_levels, component_rating, signed_increment, _convert
 
 
 @pytest.mark.parametrize('key', SCALES)
@@ -66,17 +66,14 @@ def test_component_calibration_is_monotone_continuous_and_population_independent
         if x>0 or spec['negative'] is not None:
             assert _convert(x-1e-7,spec)<=y<=_convert(x+1e-7,spec)
             assert abs(_convert(x-1e-7,spec)-_convert(x+1e-7,spec))<1e-5
-    inputs=([0] if key=='first' else [-500,-50,-1,0])+[x for x,_ in points[1:]]+[points[-1][0]+50]
+    inputs=[-500,-50,-1,0]+[x for x,_ in points[1:]]+[points[-1][0]+50]
     precise=[_convert(v,spec) for v in inputs]
     assert all(a<b for a,b in zip(precise,precise[1:]))
     before=[component_rating(v,key) for v in inputs]
     component_rating(1_000_000,key)
     assert before==[component_rating(v,key) for v in inputs]
-    bands=FOUNDER_BANDS if key=='first' else COMPONENT_BANDS
     for value in before:
-        assert value['grade']==next(label for lower,label in bands if value['score']>=lower)
-    if key=='first':
-        with pytest.raises(ValueError):component_rating(-1,key)
+        assert value['grade']==next(label for lower,label in COMPONENT_BANDS if value['score']>=lower)
 
 
 @pytest.mark.parametrize('key', COMPONENT_SCALES)
@@ -212,6 +209,26 @@ def test_built_pages_use_the_same_projection_as_person_details():
         full=json.loads((root/'reader'/summary['detail_ref']).read_text(encoding='utf-8'))['record']
         assert summary['net']['public_scores']==full['net']['public_scores']==project(full['net'])
         source=formal[summary['ruler_id']]
+        positions=summary['net']['component_positions']
+        assert positions==full['net']['component_positions']
+        for key,field in [('second','second_item_score'),('third','third_item_score'),
+                          ('first','first_item_add_on'),('fourth','fourth_item_adjustment')]:
+            if key=='first' and source['first_item_status']!='APPLICABLE':
+                assert key not in positions
+                continue
+            eligible=[row[field] for row in formal.values()
+                      if key!='first' or row['first_item_status']=='APPLICABLE']
+            assert positions[key]==dict(rank=1+sum(v>source[field] for v in eligible), count=len(eligible))
+        peers=full['net']['military_peer_reading']
+        ranked_scores=sorted({r['third_item_score'] for r in formal.values()}, reverse=True)
+        at=ranked_scores.index(source['third_item_score'])
+        nearby=ranked_scores[max(at-1,0):at+2]
+        expected={rid for rid,r in formal.items() if r['third_item_score'] in nearby}
+        assert {p['id'] for p in peers}==expected and len(peers)==len(expected)
+        for peer in peers:
+            assert peer['total']==formal[peer['id']]['third_item_score']
+            assert peer['total']==pytest.approx(peer['security']+peer['control']+peer['system']-peer['cost'], abs=.011)
+            assert peer['rank']==1+sum(r['third_item_score']>peer['total'] for r in formal.values())
         fid=next(item['reader_c_collection_id'] for item in full['net']['component_details']['civilization'] if 'reader_c_collection_id' in item)
         increment=summary['net']['public_scores']['fourth']['trial_rating']
         assert increment['positive_gross']==fourth[fid]['positive_gross']

@@ -31,12 +31,10 @@ MERIT_BOUNDARY_DISTANCE = 1.0
 # adjudications. The first item measures a bounded founder contribution; the
 # next two include inherited states and signed losses. The fourth stays signed.
 COMPONENT_SCALES = {
-    'first': dict(label='政权奠基与统一', anchors=((0,0),(20,20),(40,40),(80,60),(140,80),(180,90),(210,95)), tail=30, negative=None),
-    'second': dict(label='治国成效', anchors=((0,20),(100,40),(180,60),(240,80),(285,90),(330,95)), tail=57, negative=100),
-    'third': dict(label='军事与边疆', anchors=((0,20),(20,40),(70,60),(120,80),(170,90),(220,95)), tail=30, negative=40),
+    'second': dict(label='治国成效', anchors=((0,20),(85,40),(135,60),(205,80),(270,90),(330,95)), tail=57, negative=100),
+    'third': dict(label='军事与边疆', anchors=((0,20),(20,40),(60,60),(125,80),(170,90),(220,95)), tail=30, negative=40),
 }
 COMPONENT_BANDS = ((90, '卓越'), (80, '突出'), (60, '中等'), (40, '不佳'), (0, '很差'))
-FOUNDER_BANDS = ((90, '卓著'), (80, '突出'), (60, '中等'), (40, '有限'), (0, '很有限'))
 
 
 def merit_levels(index):
@@ -94,10 +92,9 @@ def _convert(value, spec):
 def component_rating(value, key):
     precise = _convert(value, COMPONENT_SCALES[key])
     score = min(99.9, max(0, math.floor(precise * 10) / 10))
-    bands = FOUNDER_BANDS if key == 'first' else COMPONENT_BANDS
-    grade = next(label for lower, label in bands if score >= lower)
+    grade = next(label for lower, label in COMPONENT_BANDS if score >= lower)
     return dict(state='SCORED', score=score, grade=grade,
-                kind='founder_contribution' if key == 'first' else 'performance')
+                kind='performance')
 
 
 def signed_increment(net, has_results):
@@ -136,10 +133,17 @@ def project(net):
     result = {key: rating(net[field], key) for key,field in
               [('total','total_score'),('second','second_item_score'),('third','third_item_score')]}
     result['total']['trial_tier'] = merit_trial(net['total_score'])
+    common_raw = net['second_item_score'] + net['third_item_score']
+    result['total']['common_display_score'] = merit_trial(common_raw)['score']
     state = net.get('first_item_status')
     result['first'] = rating(net['first_item_raw_score'], 'first') if state == 'APPLICABLE' else dict(
         state='NOT_APPLICABLE' if state == 'NOT_APPLICABLE' else 'PENDING', score=None, grade=None)
-    for key, field in [('first', 'first_item_raw_score'), ('second', 'second_item_score'), ('third', 'third_item_score')]:
+    if state == 'APPLICABLE':
+        items = net['component_details'].get('first', [])
+        outcome = next((i['reader_public_outcome'] for i in items if 'reader_public_outcome' in i), {})
+        result['first']['trial_rating'] = dict(kind='founder_add_on', score=net['first_item_add_on'],
+                                             outcome=outcome.get('public_scope', ''))
+    for key, field in [('second', 'second_item_score'), ('third', 'third_item_score')]:
         if result[key]['state'] == 'SCORED':
             result[key]['trial_rating'] = component_rating(net[field], key)
     readings = [item[key] for item in net['component_details']['civilization']
@@ -162,7 +166,6 @@ def metadata():
     return dict(version=VERSION, bands=[dict(minimum=n, grade=g) for n,g in BANDS], scales=deepcopy(SCALES),
                 component_trial=dict(status='READING_TRIAL', scales=deepcopy(COMPONENT_SCALES),
                                      bands=[dict(minimum=n, grade=g) for n,g in COMPONENT_BANDS],
-                                     founder_bands=[dict(minimum=n, grade=g) for n,g in FOUNDER_BANDS],
                                      fourth=dict(kind='signed_increment', neutral=0, bounded=False)),
                 merit_trial=dict(status='READING_TRIAL', boundary_distance=MERIT_BOUNDARY_DISTANCE,
                                  bands=[dict(minimum_raw=n, minimum_score=convert(n,'total_trial') if n is not None else None, code=c, label=l, meaning=m,

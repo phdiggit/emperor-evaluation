@@ -40,6 +40,10 @@ SETTLEMENT_SPECS = {
 }
 
 
+def first_item_add_on(net_score: float, coefficient: float = FIRST_ITEM_ADD_ON_COEFFICIENT) -> float:
+    return coefficient * 637 * (net_score / 240) ** 1.25 if net_score > 0 else 0.0
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     return load_json(path)
 
@@ -79,10 +83,7 @@ def _weight_sensitivity(
         totals = {}
         for ruler_id, values in inputs.items():
             first = values["first_item"]
-            addition = (
-                scenario["first_item_coefficient"] * 637 * (first / 240) ** 1.25
-                if first > 0 else 0.0
-            )
+            addition = first_item_add_on(first, scenario["first_item_coefficient"])
             totals[ruler_id] = round(
                 values["second_item"] * scenario["second_item_multiplier"]
                 + values["third_item"] * scenario["third_item_multiplier"]
@@ -252,11 +253,7 @@ def build_composite_ranking(workspace_root: Path) -> dict[str, Any]:
                 raise ValueError(f"{pool_row['ruler_name']}的{item}正式分为空")
             scores[item] = float(value)
 
-        first_add_on = (
-            FIRST_ITEM_ADD_ON_COEFFICIENT * 637 * (scores["first_item"] / 240) ** 1.25
-            if scores["first_item"] > 0
-            else 0.0
-        )
+        first_add_on = first_item_add_on(scores["first_item"])
         common_score = scores["second_item"] + scores["third_item"]
         total_score = common_score + first_add_on + scores["fourth_item"]
         sensitivity_inputs[pool_row["ruler_id"]] = scores

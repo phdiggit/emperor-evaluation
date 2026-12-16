@@ -440,28 +440,26 @@ function firstCommanderMarkup(item, record) {
     return Number.isFinite(n) ? n : null;
   }
 
-  function fourthAdjustmentNote(record) {
-    if (record.net?.public_scores?.fourth?.state === "NO_CONFIRMED_CHANGE") return "";
-    const axes = (record.net?.component_details?.civilization || [])
-      .filter(item => item.label !== "第四项调整" && finiteNetNumber(item.value) != null);
-    const hasPositive = axes.some(item => finiteNetNumber(item.value) > 0);
-    const hasNegative = axes.some(item => finiteNetNumber(item.value) < 0);
-    const hasBalancedZero = axes.some(item => /^BALANCED\s*\/\s*CIV0$/i.test(String(item.grade || "").trim()));
-    const hasNoIndependentChange = axes.some(item => /^NO_ELIGIBLE/i.test(String(item.grade || "").trim()));
-    const adjustment = finiteNetNumber(record.net?.fourth_item_adjustment);
-    if (adjustment === 0 && hasPositive && hasNegative) {
-      return "各轴相加后，正向贡献与负向损害相抵。";
-    }
-    if (adjustment === 0 && hasBalancedZero && hasNoIndependentChange) {
-      return "部分分项的正负变化相抵，其余分项尚未确认可单独计入的变化。";
-    }
-    if (adjustment === 0 && hasBalancedZero) {
-      return "已确认的正负变化在各自分项内相抵。";
-    }
-    if (adjustment === 0 && hasNoIndependentChange) {
-      return "现有材料尚未确认可单独计入的变化。";
-    }
-    return "";
+  function fourthBreakdown(record) {
+    const {total, positive, negative, axes} = record.fourth_breakdown;
+    const signed = value => value > 0 ? "+" + value : String(value);
+    const noResults = positive === 0 && negative === 0;
+    const balance = noResults ? "现有材料尚未确认居民身份与去留、求学机会或知识传承有可计入的变化。"
+      : positive && negative ? `各项合计加 ${positive} 分、扣 ${negative} 分。` : "";
+    const summary = record.net ? majorCardReading(record, "fourth").paragraphs
+      : [record.fourth_breakdown.summary].filter(Boolean);
+    const links = netContents.fourth.map(([key, label]) => {
+      const axis = axes[key];
+      const href = record.net ? netHref(record, "fourth", key)
+        : `fourth-item-${key}.html#${encodeURIComponent(record.fourth_c_collection_ref)}`;
+      const offset = axis.positive_gross && axis.negative_gross
+        ? `<small>加 ${axis.positive_gross}，扣 ${axis.negative_gross}</small>` : "";
+      return `<a href="${esc(href)}"><span>${esc(label)}</span> <b>${signed(axis.signed_adjustment)}</b>${offset}</a>`;
+    }).join("");
+    return `<section class="panel net-major-intro fourth-breakdown"><h2>文明与国家整合 · 净额 ${signed(total)} 分</h2>
+      ${balance ? `<p>${balance}</p>` : ""}
+      <nav class="net-page-contents fourth-axis-scores" aria-label="三项得分与依据">${links}</nav>
+      ${summary.map(text => `<p>${esc(text)}</p>`).join("")}</section>`;
   }
 
   function netHref(record, major = "all", focus = "") {
@@ -1342,7 +1340,7 @@ function firstCommanderMarkup(item, record) {
       : "";
     const scope = `<details class="first-item-scope"><summary>本项采用的时间与责任范围</summary><dl>${ownA.public_project ? `<dt>共同项目</dt><dd>${esc(firstPublicOutcomeText(ownA.public_project))}</dd>` : ""}${firstPublicOutcomeParts(ownA).map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(firstPublicOutcomeText(value))}</dd>`).join("")}${windowText ? `<dt>完成效率计时</dt><dd>${esc(firstFactText(windowText))}</dd>` : ""}${byLabel["军事成本扣分"]?.reader_boundary ? `<dt>军事成本责任范围</dt><dd>${esc(byLabel["军事成本扣分"].reader_boundary)}</dd>` : ""}</dl><p class="sources">${link('docs/分项规则/第一项政权奠基与统一贡献及能力/00-规则与计分合同.md','查看完整规则合同 ↗',record)}</p></details>`;
 
-    container.innerHTML = `<section class="panel net-detail-group">${firstItemOverview(record)}${zeroNote}${scope}${cards.join("")}${firstTotals(items)}</section>`;
+    container.innerHTML = `<section class="panel net-detail-group"><p>${esc(firstPublicOutcomeText(ownA.public_scope || ""))}</p>${firstItemOverview(record)}${zeroNote}${scope}${cards.join("")}${firstTotals(items)}</section>`;
     if (focus) requestAnimationFrame(() => document.getElementById(`net-first-${focus}`)?.scrollIntoView({behavior: "smooth", block: "start"}));
   }
 
@@ -1449,7 +1447,7 @@ function firstCommanderMarkup(item, record) {
     const systemNav = typeof personSystemNav === "function" ? personSystemNav(record, "net") : "";
     const overview = active === "all";
     const note = overview ? "" : scoreReadingNote(record.net, active);
-    screen.innerHTML = `<div class="person-head net-detail-head"><div><div class="eyebrow">${esc(record.polity)} / 统治绩效</div><h1>${esc(personLabel(record))} · ${esc(netMajorSpecs[active]?.title || "统治绩效")}</h1><p class="muted">掌权时期 ${esc(record.actual_power_window || "未列")}${overview ? "" : ` · 统治绩效 ${performanceScore(record.net)}`}</p></div></div>${governanceScope(record.net)}${systemNav}${overview ? "" : `<div class="net-detail-public-score">本项表现 <strong>${performanceScore(record.net, active)}</strong>${note ? `<small>${esc(note)}</small>` : ""}</div>`}${overview ? "" : majorNav(record, active)}<section class="net-detail-page" data-net-person="${esc(record.ruler_id)}" data-net-major="${esc(active)}" data-net-score-mode="${meritTierPreview ? "merit" : "letter"}">${overview ? "" : performanceScaleHelp(record.net)}${body}</section>`;
+    screen.innerHTML = `<div class="person-head net-detail-head"><div><div class="eyebrow">${esc(record.polity)} / 统治绩效</div><h1>${esc(personLabel(record))} · ${esc(netMajorSpecs[active]?.title || "统治绩效")}</h1><p class="muted">掌权时期 ${esc(record.actual_power_window || "未列")}${overview ? "" : ` · 统治绩效 ${performanceScore(record.net)}`}</p></div></div>${governanceScope(record.net)}${systemNav}${overview ? "" : `<div class="net-detail-public-score">${active === "first" ? "奠基与统一" : "本项表现"} <strong>${performanceScore(record.net, active)}</strong>${note ? `<small>${esc(note)}</small>` : ""}</div>`}${overview ? "" : majorNav(record, active)}<section class="net-detail-page" data-net-person="${esc(record.ruler_id)}" data-net-major="${esc(active)}" data-net-score-mode="${meritTierPreview ? "merit" : "letter"}">${overview ? "" : performanceScaleHelp(record.net)}${body}</section>`;
   }
 
   function renderNetLanding(record) {
@@ -1457,6 +1455,81 @@ function firstCommanderMarkup(item, record) {
     const uncertainty = rankUncertaintyText(record.net);
     const total = `<section class="panel net-total-overview"><div><h2>统治绩效 · 展示分</h2><strong class="big">${performanceScore(record.net)}</strong><p class="score-reading-note">${esc(scoreReadingNote(record.net))}</p></div><div><strong>第 ${esc(rank)} 名</strong><p class="subline">共 ${esc(DATA.ranked_count)} 人上榜</p>${uncertainty ? `<p class="subline">考虑史料分歧，${esc(uncertainty)}</p>` : ""}</div></section>`;
     renderNetShell(record, "all", `${total}${performanceScaleHelp(record.net)}<h2 class="net-breakdown-heading">分项表现</h2><div class="net-major-grid">${["first", "second", "third", "fourth"].map(major => majorCard(record, major)).join("")}</div>`);
+  }
+
+  function militaryDifference(leader, other) {
+    const categories = [
+      ['security', '边境和腹地的安全'], ['control', '实际控制的地区'],
+      ['system', '军队的组织与作战表现'], ['cost', '用兵代价']
+    ];
+    const changes = categories.map(([key, label]) => ({
+      key, label, cents: (key === 'cost' ? -1 : 1) * (Math.round(leader[key] * 100) - Math.round(other[key] * 100))
+    })).filter(item => item.cents).sort((a,b) => b.cents - a.cents);
+    if (!changes.length) return '战略安全、控制成果、军事体系和用兵代价四项都同分。';
+    function gain(person, item) {
+      const value = (Math.abs(item.cents) / 100).toFixed(2);
+      return item.key === 'cost' ? `${person}的用兵代价少扣 ${value} 分`
+        : `${person}在“${item.label}”上多得 ${value} 分`;
+    }
+    const first = changes[0], last = changes[changes.length-1];
+    const advantage = gain(leader.name, first);
+    if (last.cents < 0) {
+      const rest = changes.slice(1, -1).reduce((sum, item) => sum + item.cents, 0);
+      const balance = rest ? `其余两栏合计，${rest > 0 ? leader.name : other.name}多得 ${(Math.abs(rest)/100).toFixed(2)} 分。` : '';
+      return `${advantage}；${gain(other.name, last)}。${balance}`;
+    }
+    if (changes.length === 1) return `${advantage}，其余三栏相同。`;
+    return `${advantage}，这一栏的差距最大。`;
+  }
+
+  function militaryPeerReading(record) {
+    const rows = record.net.military_peer_reading;
+    if (!rows) return "";
+    const own = rows.find(row => row.id === record.ruler_id);
+    const rid = encodeURIComponent(own.id);
+    const tied = rows.filter(row => row.rank === own.rank && row !== own);
+    const groups = new Map();
+    for (const peer of rows) {
+      if (peer === own) continue;
+      const scores = [peer.security, peer.control, peer.system, peer.cost].join('|');
+      if (!groups.has(scores)) groups.set(scores, []);
+      groups.get(scores).push(peer);
+    }
+    const comparisons = [...groups.values()].map(peers => {
+      const peer = peers[0], names = peers.map(p => p.name).join('、');
+      const tiedScore = own.total === peer.total;
+      const higher = peer.total > own.total;
+      const gap = (Math.abs(Math.round(peer.total * 100) - Math.round(own.total * 100)) / 100).toFixed(2);
+      const title = tiedScore ? `与${names}并列第 ${own.rank} 名` : higher
+        ? `${names}领先${own.name} ${gap} 分` : `${own.name}领先${names} ${gap} 分`;
+      const namedPeer = {...peer, name:names};
+      let reason = higher ? militaryDifference(namedPeer, own) : militaryDifference(own, namedPeer);
+      if (own.name === '刘秀' && peer.name === '高湛' && higher && own.cost > peer.cost) {
+        const advantage = own.security + own.control + own.system - peer.security - peer.control - peer.system;
+        if (advantage > 0) reason = `刘秀在安全、控制和军事体系三项合计多得 ${advantage.toFixed(2)} 分，但用兵代价多扣 ${(own.cost-peer.cost).toFixed(2)} 分，高湛由此排在前面。`;
+      }
+      if (own.name === '刘秀' && peer.name === '杨行密' && own.control > peer.control && peer.security > own.security && own.cost > peer.cost && peer.system === own.system) {
+        reason = `刘秀在恢复控制上多得 ${(own.control-peer.control).toFixed(2)} 分，但用兵代价多扣 ${(own.cost-peer.cost).toFixed(2)} 分，战略安全又少得 ${(peer.security-own.security).toFixed(2)} 分。两人的军事体系同分，最后只差 ${gap} 分。`;
+      }
+      const histories = peers.map(p => p.summary.startsWith(p.name) ? `<p>${esc(p.summary)}</p>`
+        : `<p><strong>${esc(p.name)}</strong>　${esc(p.summary)}</p>`).join('');
+      const context = peers.length === 1 ? histories : `<details><summary>这些同分人物各自经历了什么？</summary>${histories}</details>`;
+      const links = peers.map(p => `<a href="#net/${encodeURIComponent(p.id)}/third">查看${esc(p.name)}的军事依据 →</a>`).join('　');
+      return `<h3>${esc(title)}</h3>${context}<p>${esc(reason)} ${links}</p>`;
+    }).join("");
+    const table = rows.map(row => `<tr><td>${row.rank}</td><th scope="row">${esc(row.name)}</th>
+      <td>${row.security.toFixed(2)}</td><td>${row.control.toFixed(2)}</td><td>${row.system.toFixed(2)}</td>
+      <td>${row.cost ? '−' : ''}${row.cost.toFixed(2)}</td><td><b>${row.total.toFixed(2)}</b></td></tr>`).join("");
+    const founder = record.net.component_positions.first;
+    const outcome = record.net.component_details.first?.find(item => item.reader_public_outcome)?.reader_public_outcome;
+    const founderLink = founder ? `建国、复国或统一的贡献另见<a href="#net/${rid}/first">奠基与统一（第 ${founder.rank} 名）</a>。` : '';
+    const scope = own.id === 'RULER-HAN-LIUXIU' && founder ? `平定关东、陇右和蜀地的战功计入<a href="#net/${rid}/first">奠基与统一（第 ${founder.rank} 名）</a>。要看刘秀在昆阳怎样指挥，可读<a href="#person/${rid}/profile/M1">军事统帅画像</a>。` : '';
+    const founderScope = founder && outcome?.public_question ? `<a href="#net/${rid}/first">${esc(outcome.public_question)}</a> 这部分贡献另计入奠基与统一（第 ${founder.rank} 名）。` : founderLink;
+    return `<section class="panel military-peer-reading"><h2>${esc(own.name)}为什么${tied.length?'并列':'排在'}军事第 ${own.rank} 名？</h2>
+      <p>${esc(own.summary)}</p>
+      <p class="subline">${scope || `${founderScope}这里评的是国家用兵所得与付出的代价。要看本人如何指挥作战，可读<a href="#person/${rid}/profile/M1">军事统帅画像</a>。`}</p>
+      <h2>相邻名次差在哪里？</h2><p class="subline">以下分差按实际计入军事排名的原分计算。</p>${comparisons}
+      <details><summary>查看逐项得分（共 ${rows.length} 人）</summary><div class="table-wrap"><table><thead><tr><th>军事名次</th><th>人物</th><th>战略安全</th><th>控制成果</th><th>军事体系</th><th>军事代价</th><th>扣除代价后的得分</th></tr></thead><tbody>${table}</tbody></table></div></details></section>`;
   }
 
   function renderNetMajor(record, major, focus) {
@@ -1474,16 +1547,27 @@ function firstCommanderMarkup(item, record) {
       });
       return;
     }
-    const shownValue = value == null ? "—" : major === "fourth" && Number(value) > 0 ? `+${scoreNumber(value)}` : scoreNumber(value);
+    if (major === "fourth") {
+      renderNetShell(record, major, `${fourthBreakdown(record)}${personNarrative(record, major)}<div id="net-major-body"></div>`);
+      renderGenericMajor(record, major, focus);
+      return;
+    }
+    if (major === "second") {
+      const conclusion = majorCardReading(record, major).paragraphs.map(text =>
+        `<p class="second-item-person-conclusion">${esc(text)}</p>`).join("");
+      renderNetShell(record, major, `<section class="panel net-major-intro" aria-label="治国成效与依据">${conclusion}${majorContents(record, major)}</section>${personNarrative(record, major)}<div id="net-major-body"></div>`);
+      renderGenericMajor(record, major, focus);
+      return;
+    }
+    const shownValue = value == null ? "—" : scoreNumber(value);
     const scoreNote = major === "third"
       ? `本项计分原分：${shownValue} / 250；已扣实际军事代价。`
-      : major === "fourth"
-        ? `净调整 ${shownValue} 分。${fourthAdjustmentNote(record)}`
-        : `本项计分原分：${shownValue}。`;
-    const introduction = major === "second" ? [spec.description] : majorCardReading(record, major).paragraphs;
-    const opening = record.reader_narratives?.[major] ? ""
+      : `本项计分原分：${shownValue}。`;
+    const introduction = majorCardReading(record, major).paragraphs;
+    const peerReading = major === "third" ? militaryPeerReading(record) : "";
+    const opening = peerReading || record.reader_narratives?.[major] ? ""
       : introduction.map(text => `<p class="subline">${esc(text)}</p>`).join("");
-    renderNetShell(record, major, `<section class="panel net-major-intro" aria-label="分项结果与目录"><p class="net-major-score-note">${esc(scoreNote)}</p>${opening}${majorContents(record, major)}</section>${personNarrative(record,major)}<div id="net-major-body"><div class="empty">正在整理当前人物的逐项结算逻辑…</div></div>`);
+    renderNetShell(record, major, `${peerReading}<section class="panel net-major-intro" aria-label="分项结果与目录"><p class="net-major-score-note">${esc(scoreNote)}</p>${opening}${majorContents(record, major)}</section>${personNarrative(record,major)}<div id="net-major-body"><div class="empty">正在整理当前人物的逐项结算逻辑…</div></div>`);
     renderGenericMajor(record, major, focus);
   }
 
@@ -1554,6 +1638,25 @@ function firstCommanderMarkup(item, record) {
     try {
       const record = await loadNetRecord(summary);
       if (generation !== netRenderGeneration || !location.hash.startsWith("#net/")) return true;
+      if (!record.net && parsed.major === "fourth" && record.fourth_breakdown) {
+        screen.innerHTML = personSubpageHead(record, "文明与国家整合", "net") + fourthBreakdown(record);
+        window.scrollTo(0, 0);
+        return true;
+      }
+      if (!record.net && parsed.major === 'third' && record.partial_military) {
+        const military = record.partial_military;
+        const hasTotal = Number.isFinite(military.total);
+        const status = hasTotal ? `军事原分 ${military.total.toFixed(2)}。尚未进入综合榜，因此没有榜内军事名次。`
+          : Number.isFinite(military.system) ? '军事分项尚无总分，暂无法列出名次。' : '军事体系还没有得分，暂时算不出军事总分和名次。';
+        const components = [['战略安全',military.security],['控制成果',military.control],['军事体系',military.system],['扣除用兵代价',military.cost]];
+        const entries = record.reading_entries.filter(entry => ['军事体系','奠基与统一成果'].includes(entry.label));
+        screen.innerHTML = `${personSubpageHead(record, "军事与边疆", "net")}<section class="panel military-peer-reading">
+          <h2>${esc(record.ruler_name)}在位时的战事与边防</h2><p>${esc(military.text)}</p><p>${status}</p>
+          <details><summary>查看已有分项得分</summary>${components.map(([label,value])=>`<p>${label}：${Number.isFinite(value)?value.toFixed(2)+' 分':'尚无得分'}</p>`).join('')}${link(military.source,'军事与边疆结算依据')}</details>
+          <p>${entries.map(entry=>`<a href="${esc(entry.href)}">${esc(entry.label)} →</a>`).join('　')}　<a href="#person/${encodeURIComponent(record.ruler_id)}/profile/M1">军事统帅画像 →</a></p></section>`;
+        window.scrollTo(0, 0);
+        return true;
+      }
       if (!record.net) {
         screen.innerHTML = `${personSubpageHead(record, "统治绩效", "net")}<section class="panel partial-net-reading"><p>${esc(missingNetStatus(record))}</p>${availableReadingEntries(record)}</section>`;
         window.scrollTo(0, 0);

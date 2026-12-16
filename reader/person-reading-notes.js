@@ -137,7 +137,9 @@
       return {href: `#person/${id}/profile/${path[1]}`, label: "查看本轴依据"};
     }
     if (path[0] === "impact") {
-      const focus = {
+      const dimension = path[1] === "dimensions" && ["scope", "depth_duration", "personal_causality", "paradigm"].includes(path[2]) ? path[2] : null;
+      const focus = dimension ? "history-dimension-" + dimension : {
+        public_total_basis: "history-total-basis",
         scope_assessment: "history-dimension-scope",
         depth_review: "history-dimension-depth_duration",
         causal_review: "history-dimension-personal_causality",
@@ -196,7 +198,7 @@
   }
 
   function applyOverview(record, notes) {
-    if (personView() && record.reader_narratives?.[personView()]) return;
+    if (personView() && personView() !== "impact" && record.reader_narratives?.[personView()]) return;
     for (const [key, id] of [["outcome", "person-outcome"], ["profile", "person-capability"], ["impact", "person-impact"]]) {
       const panel = document.getElementById(id);
       if (!panel || !notes.overview[key] || panel.querySelector(":scope > .person-reading-note")) continue;

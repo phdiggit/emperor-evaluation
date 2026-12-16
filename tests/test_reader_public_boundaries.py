@@ -215,7 +215,7 @@ def test_home_filters_preserve_context_and_use_formal_identity(tmp_path):
 const fs=require('node:fs'),assert=require('node:assert/strict'),vm=require('node:vm');
 const source=fs.readFileSync('reader/index.template.html','utf8');
 function section(start,end){const a=source.indexOf(start),b=source.indexOf(end,a);assert.ok(a>=0&&b>a);return source.slice(a,b);}
-const nodes=Object.fromEntries(['show-performance','governance-scale','search','polity','scope','sort','impact-filter','toggle-home-view','toggle-filters','advanced-filters','filter-state','clear-filters','count','rows','selection'].map(id=>[id,{id,value:'',hidden:false,textContent:'',innerHTML:'',handlers:{},attributes:{},focus(){this.focused=true;},setAttribute(k,v){this.attributes[k]=v;},addEventListener(k,v){this.handlers[k]=v;}}]));
+const nodes=Object.fromEntries(['home-title','home-intro','show-performance','governance-scale','search','polity','scope','sort','impact-filter','toggle-home-view','toggle-filters','advanced-filters','filter-state','clear-filters','count','rows','selection'].map(id=>[id,{id,value:'',hidden:false,textContent:'',innerHTML:'',handlers:{},attributes:{},focus(){this.focused=true;},setAttribute(k,v){this.attributes[k]=v;},addEventListener(k,v){this.handlers[k]=v;}}]));
 const netSortOption={disabled:false};
 nodes.sort.querySelector=selector=>selector==='option[value="net"]'?netSortOption:null;
 let writes=0,html='';
@@ -273,9 +273,9 @@ const beforeReset=writes;
 nodes['clear-filters'].onclick();
 assert.equal(writes,beforeReset,'reset must preserve the same controls and keyboard focus');
 assert.equal(nodes['advanced-filters'].hidden,false,'clearing filters does not reset disclosure state');
-assert.equal(nodes.scope.value,'main');assert.equal(nodes.sort.value,'time');assert.equal(nodes.search.value,'');
+assert.equal(nodes.scope.value,'main');assert.equal(nodes.sort.value,'net');assert.equal(nodes.search.value,'');
 assert.deepEqual(state.compare,['left'],'filter reset must not erase compare selection');
-assert.ok(nodes['rows'].innerHTML.includes('data-person="left"'));
+assert.ok(nodes.rows.innerHTML.includes('没有匹配人物'));
 assert.equal(nodes['clear-filters'].disabled,true);assert.equal(nodes.search.focused,true);
 assert.equal(JSON.stringify(records),original,'filtering must not mutate formal records');
 assert.equal(vm.runInContext('personLabel({ruler_name:"只有本名"})',context),'只有本名');
@@ -284,18 +284,19 @@ records[0].net={rank:9,total_score:12,second_item_score:8,third_item_score:4,
 records[1].net={rank:2,total_score:30,second_item_score:20,third_item_score:10,
  governance_context:{scale_band:'EMPIRE',scale_label:'超广域',complexity_label:'复合'}};
 const withScores=JSON.stringify(records);
-change('governance-scale','REGIONAL');nodes['show-performance'].onclick();
-assert.ok(nodes.rows.innerHTML.includes('performance-table'));
-assert.ok(nodes.rows.innerHTML.includes('<td>9</td>'),'filtered view retains global rank');
+change('governance-scale','REGIONAL');
+assert.ok(nodes.rows.innerHTML.includes('href="#compare/left/right"'));
+assert.ok(nodes.rows.innerHTML.includes('ranked-cards'));
+assert.ok(nodes.rows.innerHTML.includes('第 <strong>9</strong> 名'),'filtered view retains global rank');
 assert.ok(!nodes.rows.innerHTML.includes('data-person="right"'));
 assert.ok(nodes.rows.innerHTML.includes('名次保留全池正式名次'));
 nodes['toggle-home-view'].onclick();
 assert.equal(nodes.sort.value,'net');
 assert.equal(nodes['governance-scale'].value,'REGIONAL');
-assert.ok(nodes.rows.innerHTML.includes('<table>'));
-assert.ok(nodes.rows.innerHTML.includes('当前排名 第 9 名'));
-nodes['toggle-home-view'].onclick();
 assert.ok(nodes.rows.innerHTML.includes('performance-table'));
+assert.ok(nodes.rows.innerHTML.includes('<td>9</td>'));
+nodes['toggle-home-view'].onclick();
+assert.ok(nodes.rows.innerHTML.includes('ranked-cards'));
 change('search','unranked');
 assert.ok(nodes.rows.innerHTML.includes('尚未进入绩效榜'));
 assert.ok(nodes.rows.innerHTML.includes('data-person="unranked"'));

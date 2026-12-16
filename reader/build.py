@@ -37,6 +37,7 @@ READER_RUNTIME_SCRIPTS = (
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 from reader.presentation import period_label, prepare_collections
+from emperor_v4.evaluation.composite_ranking import first_item_add_on
 from emperor_v4.json_format import json_text
 from emperor_v4.reader_scores import project as public_scores, metadata as public_score_metadata
 from emperor_v4.evaluation.formal_json_store import load_json
@@ -1283,12 +1284,12 @@ def record_summary(record):
     }
     summary = pick(record, [
         "ruler_id", "ruler_name", "polity", "actual_power_window",
-        "settlement_readiness", "supplementary", "fourth_c_collection_ref", "reading_entries",
-        "reader_home_intro",
+        "settlement_readiness", "supplementary", "fourth_c_collection_ref", "reading_entries", "partial_military", "partial_governance_summary",
+        "reader_home_intro", "partial_founder",
     ])
     summary["net"] = pick(net, [
         "rank", "total_score", "first_item_status", "first_item_raw_score", "first_item_add_on",
-        "second_item_score", "third_item_score", "fourth_item_adjustment", "public_scores",
+        "second_item_score", "third_item_score", "fourth_item_adjustment", "public_scores", "component_positions",
         "evidence_assessment", "prudent_score_interval", "prudent_rank_projection", "governance_context", "governance_display",
     ]) if net else None
     if summary["net"] and net.get('evidence_assessment'):
@@ -2076,6 +2077,8 @@ def build(*, check=False, write=True):
     from emperor_v4.evaluation.third_item_b_sources import battle_source_routes
     m1_archive_context = load_archive_context(ROOT)
     net_reader_sources['public_battle_routes'] = battle_source_routes(m1_archive_context)
+    partial_military_text = json.loads((ROOT / 'reader/partial-military-readings.json').read_text(encoding='utf-8'))
+    partial_fourth_text = json.loads((ROOT / 'reader/partial-fourth-readings.json').read_text(encoding='utf-8'))
     records = []
     for person in main:
         rid = person["ruler_id"]
@@ -2083,6 +2086,14 @@ def build(*, check=False, write=True):
         fourth_id = person.get('source_item_ids', {}).get('fourth_item', rid)
         if fourth_id in net_reader_sources['fourth']:
             record['fourth_c_collection_ref'] = fourth_id
+            fourth = net_reader_sources['fourth'][fourth_id]
+            record['fourth_breakdown'] = {
+                'total': fourth['fourth_item_signed_adjustment'],
+                'positive': fourth['positive_gross'],
+                'negative': fourth['negative_gross'],
+                'axes': {axis['axis'].lower(): pick(axis, ['signed_adjustment', 'positive_gross', 'negative_gross'])
+                         for axis in fourth['axis_results']},
+            }
         record["actual_power_window"] = public_power_window(record.get("actual_power_window"))
         projected_net = pick(net[rid], net_fields) if rid in net else None
         if projected_net:
@@ -2098,6 +2109,28 @@ def build(*, check=False, write=True):
             reader_summary = second_item_reader_summaries.get(rid)
             if reader_summary:
                 projected_net["reader_governance_summary"] = reader_summary
+        if not projected_net:
+            if person['first_item_readiness'] == 'FORMAL_RECORD_PRESENT':
+                name = person['ruler_name']
+                first = net_reader_sources['first'][name]
+                outcome = public_outcome_for_name(first_item_public_outcomes, name)
+                record['partial_founder'] = dict(score=round(first_item_add_on(first['total']), 2),
+                                                 outcome=outcome['public_scope'])
+            elif person['first_item_readiness'] == 'EXPLICIT_NOT_APPLICABLE_F0':
+                record['partial_founder'] = dict(state='NOT_APPLICABLE')
+            balance = record.get('fourth_breakdown')
+            if balance and (balance['positive'] or balance['negative']):
+                balance['summary'] = partial_fourth_text[rid]
+            if rid in second_item_reader_summaries:
+                record['partial_governance_summary'] = second_item_reader_summaries[rid]
+            partial = net_reader_sources['third'].get(person['source_item_ids'].get('third_item'))
+            if partial:
+                record['partial_military'] = dict(
+                    text=partial_military_text[rid], total=partial['third_item_score_points'],
+                    security=partial['A120_score_points'], control=partial['B80_score_points'],
+                    system=partial['C50_score_points'], cost=partial['applied_military_debit_points'],
+                    source=config['formal_settlements']['third_item']['markdown'],
+                )
         record["reading_entries"] = reading_entries.get(rid, [])
         record.update(net=projected_net,
                       impact=history[rid], axes={code: axis_projection(rows[rid], axis_fields, m1_archive_context) for code, rows in axes.items()},
@@ -2135,6 +2168,32 @@ def build(*, check=False, write=True):
                 raise ValueError(f"Missing {key} overview: {record['ruler_id']}")
             record['net'][field] = conclusion['text']
         record['net']['public_scores'] = public_scores(record['net'])
+    ranked_nets = [person['net'] for person in records if person.get('net')]
+    for key, field in [('second', 'second_item_score'), ('third', 'third_item_score'),
+                       ('first', 'first_item_add_on'), ('fourth', 'fourth_item_adjustment')]:
+        eligible = [n for n in ranked_nets if key != 'first' or n['first_item_status'] == 'APPLICABLE']
+        ordered = sorted(n[field] for n in eligible)
+        positions = {value: len(ordered) - i for i, value in enumerate(ordered)}
+        for n in eligible:
+            n.setdefault('component_positions', {})[key] = dict(rank=positions[n[field]], count=len(eligible))
+    # Compare neighbouring distinct scores and include everyone sharing those places.
+    military_groups = {}
+    source_people = index(main)
+    for person in sorted((r for r in records if r['net']), key=lambda r: r['ruler_id']):
+        rid = person['ruler_id']
+        n = person['net']
+        source = net_reader_sources['third'][source_people[rid]['source_item_ids']['third_item']]
+        row = dict(id=rid, name=person['ruler_name'], rank=n['component_positions']['third']['rank'],
+                   security=source['A120_score_points'], control=source['B80_score_points'],
+                   system=source['C50_score_points'], cost=source['applied_military_debit_points'],
+                   total=source['third_item_score_points'], summary=n['reader_military_summary'])
+        military_groups.setdefault(row['rank'], []).append(row)
+    groups = [military_groups[rank] for rank in sorted(military_groups)]
+    people = index(records)
+    for i, group in enumerate(groups):
+        nearby = [row for neighbours in groups[max(0, i - 1):i + 2] for row in neighbours]
+        for row in group:
+            people[row['id']]['net']['military_peer_reading'] = nearby
     person_notes_snapshot(check=check, write=write)
     from emperor_v4.evaluation.profile_c2_reading import SCOPE_GUIDE as C2_SCOPE_GUIDE
     from emperor_v4.evaluation.profile_c4 import SCOPE_GUIDE as C4_SCOPE_GUIDE
