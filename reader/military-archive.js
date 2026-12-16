@@ -45,6 +45,7 @@
     usable: "可用级",
     ordinary: "普通级",
   };
+  const careerLabels = { COMPLETE: "已充分复核", SPECIFIC_GAP: "存在明确缺漏", SOURCE_LIMITED: "史料有限" };
   const gradeStatusName = {
     current_battle_registry_grade: "正式战役登记已闭合",
     evidence_lower_bound: "现有证据下限",
@@ -573,6 +574,16 @@
     return `<a class="card" href="#battle=${encodeURIComponent(row.id)}"><strong>${esc(publicBattleTitle(row.name))}</strong><small>${esc([dynastyLabel(row.dynasty), publicMilitaryText(row.period)].filter(Boolean).join(" · "))}</small><small>${esc(reason)}</small>${`<span class="chip">${esc(recordStatus(row))}</span>`}${row.direction ? `<span class="chip">${esc(directionName(row.direction))}</span>` : ""}${gradeChips(row.result_grade, row.difficulty_grade, resultLabel(row.direction), "战役难度")}${row.members?.length ? `<small>主要责任人物：${esc(row.members.slice(0,5).join("、"))}${row.members.length > 5 ? "…" : ""}</small>` : ""}</a>`;
   }
 
+  function scoringGuide() {
+    return `<details><summary>战绩净值怎么算？</summary>
+      <p><strong>净值＝正绩加权合计－实扣。</strong>同一人同一作战情境，正绩和损失各取原值最大的一笔。未系统复核表示尚无完整履历复核记录，不能据此断定全胜。</p>
+      <p><strong>原值</strong>　前线正绩按战果基础值乘本人难度和贡献系数，统筹正绩按基础值乘 0.45。损失按本人实际后果基础值乘责任系数，优势败绩加重 25%，统筹损失再乘 0.45。</p>
+      <p><strong>正绩</strong>　前线与统筹按原值从大到小合排，首笔全计，此后权重逐笔乘 0.83。原值超过 0.60 时，尾部权重至少为超出部分的 62.5%，这个下限最高为 25%。</p>
+      <p><strong>损失</strong>　普通损失（B、C）另按从大到小合排，首笔全扣，此后权重逐笔乘 0.82。重大损失（A 及以上）按前线、统筹分开全额累计。只有同领域多笔合格的独立 A 及以上正绩才能减扣，最多减去可分摊金额的 25%。</p>
+      <p><strong>名次</strong>　按保留八位小数的净值排名，同分并列，下一名跳号。页面按半偶舍入显示两位小数，显示相同也可能名次不同。</p>
+    </details>`;
+  }
+
   function commanderCard(row) {
     const grade = row.grade ? (militaryGrade[row.grade] || publicMilitaryText(row.grade)) : "未定总档";
     return `<a class="card" href="#commander=${encodeURIComponent(row.profile_ref)}"><strong>${esc(row.name)}</strong><small>${esc(row.dynasty || "时代未标")}</small><div class="chips"><span class="chip">${esc(grade)}</span></div></a>`;
@@ -1003,8 +1014,10 @@
     const peakResultLabel = "最高个人战果";
     const peakDifficultyLabel = "最高个人任务难度";
     const evidenceState = gradeStatusName[profile.grade_status] || publicMilitaryTerm(profile.grade_status, {}, "证据状态未细分");
+    const review = profile.career_coverage_review;
+    const coverage = careerLabels[review?.status] || "未系统复核";
     const stabilityState = stabilityStatusName[profile.stability_status] || publicMilitaryTerm(profile.stability_status, {}, "稳定性状态未细分");
-    app.innerHTML = `${archiveHead(profile.person || row.name, `${profile.dynasty || row.dynasty || ""} · 统帅档案`, "全生涯军事表现") }<section class="panel"><div class="eyebrow">全生涯结论</div><h2>${esc(grade)}</h2><p><strong>${esc(peakResultLabel)}：${esc(peakResult || "未形成可展示档位")}</strong>${peakDifficulty ? ` · <strong>${esc(peakDifficultyLabel)}：${esc(peakDifficulty)}</strong>` : ""}${achievements.length ? ` · 正式能力记录 ${esc(achievements.length)} 条` : ""}</p><div class="chips"><span class="chip">证据：${esc(evidenceState)}</span><span class="chip">稳定性：${esc(stabilityState)}</span></div></section>${commanderReason(profile, achievements, adverseRecords, row)}${Object.keys(domainGrades).length ? `<section class="panel"><h2>主要能力领域</h2><div class="grade-grid">${Object.entries(domainGrades).map(([key,value]) => `<div><strong>${esc(publicMilitaryText(key))}</strong><br><small>${esc(militaryGrade[value?.grade] || publicMilitaryText(value?.grade || "—"))}</small></div>`).join("")}</div></section>` : ""}<details class="panel"><summary>代表战绩</summary>${achievements.length ? achievements.map(achievementBlock).join("") : '<p class="muted">当前登记没有可展示的正式军事能力记录。</p>'}</details>${adverseRecords.length ? `<details class="panel"><summary>重大失利</summary>${adverseRecords.map(achievementBlock).join("")}</details>` : ""}`;
+    app.innerHTML = `${archiveHead(profile.person || row.name, `${profile.dynasty || row.dynasty || ""} · 统帅档案`, "全生涯军事表现") }<section class="panel"><div class="eyebrow">全生涯结论</div><h2>${esc(grade)}</h2><p><strong>${esc(peakResultLabel)}：${esc(peakResult || "未形成可展示档位")}</strong>${peakDifficulty ? ` · <strong>${esc(peakDifficultyLabel)}：${esc(peakDifficulty)}</strong>` : ""}${achievements.length ? ` · 正式能力记录 ${esc(achievements.length)} 条` : ""}</p><div class="chips"><span class="chip">证据：${esc(evidenceState)}</span><span class="chip">履历：${esc(coverage)}</span><span class="chip">稳定性：${esc(stabilityState)}</span></div></section>${row.rank ? scoringGuide() : ""}${commanderReason(profile, achievements, adverseRecords, row)}${Object.keys(domainGrades).length ? `<section class="panel"><h2>主要能力领域</h2><div class="grade-grid">${Object.entries(domainGrades).map(([key,value]) => `<div><strong>${esc(publicMilitaryText(key))}</strong><br><small>${esc(militaryGrade[value?.grade] || publicMilitaryText(value?.grade || "—"))}</small></div>`).join("")}</div></section>` : ""}<details class="panel"><summary>代表战绩</summary>${achievements.length ? achievements.map(achievementBlock).join("") : '<p class="muted">当前登记没有可展示的正式军事能力记录。</p>'}</details>${adverseRecords.length ? `<details class="panel"><summary>重大失利</summary>${adverseRecords.map(achievementBlock).join("")}</details>` : ""}`;
   }
 
   async function route() {
